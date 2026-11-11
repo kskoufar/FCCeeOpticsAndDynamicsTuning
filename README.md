@@ -1,4 +1,23 @@
-# FCC-ee Xsuite tuning
+# FCCeeOpticsAndDynamicsTuning
+
+Development fork of [xsuite/fccee_xsuite_tuning](https://github.com/xsuite/fccee_xsuite_tuning).
+The goal is an Xsuite toolkit for optics and performance tuning of the FCC-ee
+collider and booster, using the upstream tuning skeleton and selected elements
+from [FCCeePerformanceStudies](https://gitlab.cern.ch/fcceestudies/FCCeePerformanceStudies).
+
+The toolkit code currently matches upstream revision `4a86f2c`; integration and
+booster-specific implementation have not started. The `development` branch
+contains the project context and retained reference artifacts. `main` keeps the
+upstream baseline.
+
+Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for scope, source review,
+discussion, approval status, and validation records. Agents should also read
+[AGENTS.md](AGENTS.md). Implementation increments require the user's review and
+OK before proceeding.
+
+The existing upstream workflow is documented below.
+
+## FCC-ee Xsuite tuning baseline
 
 Installation of misalignments and multipolar imperfection followed by correction
 for the FCC-ee lattice using Xsuite. The workflow starts from a clean lattice,

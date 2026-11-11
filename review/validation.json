@@ -1,0 +1,104 @@
+{
+  "date": "2026-10-14",
+  "counts": {
+    "FCCeePerformanceStudies": {
+      "python_files": 129,
+      "python_lines": 342561,
+      "function_definitions": 968,
+      "classes": 64,
+      "anonymous_callbacks": 65
+    },
+    "lhcoptics": {
+      "python_files": 29,
+      "python_lines": 29423,
+      "function_definitions": 1621,
+      "classes": 115,
+      "anonymous_callbacks": 33
+    },
+    "all": {
+      "python_files": 158,
+      "python_function_definitions": 2589,
+      "notebook_files": 9,
+      "notebook_function_definitions": 3,
+      "c_function_definitions": 9,
+      "classes": 179,
+      "anonymous_callbacks": 98,
+      "generated_python_files": 16,
+      "concerns": 443
+    },
+    "FCC_library": {
+      "python_files": 21,
+      "python_lines": 17406,
+      "function_definitions": 612
+    }
+  },
+  "coverage": {
+    "all_python_files_accounted_for": true,
+    "all_python_definitions_accounted_for": true,
+    "all_notebooks_accounted_for": true,
+    "duplicate_function_entries": 0,
+    "source_hashes_unchanged": true
+  },
+  "pytest": {
+    "result": "passed",
+    "tests": 132,
+    "failures": 0,
+    "errors": 0,
+    "duration_seconds": 6.672,
+    "warnings": 2,
+    "command": "PYTHONDONTWRITEBYTECODE=1 MPLBACKEND=Agg MPLCONFIGDIR=<scratch>/matplotlib XDG_CACHE_HOME=<scratch>/cache NUMBA_CACHE_DIR=<scratch>/numba <xsuite_env1>/bin/python -m pytest tests -q -p no:cacheprovider --basetemp=<scratch>/pytest --junitxml=<scratch>/pytest.xml",
+    "scope": "FCCeePerformanceStudies/tests; excludes models/*/tests and standalone main() smoke execution"
+  },
+  "api_smoke": {
+    "result": "failed",
+    "exception": "KeyError: 'frequency_map'",
+    "location": "tests/test_api_smoke.py:446",
+    "command": "<xsuite_env1>/bin/python tests/test_api_smoke.py",
+    "cause": "module_sources lacks frequency_map registered in api_registry"
+  },
+  "runtime_probes": {
+    "partial_apply": {
+      "error": "'b'",
+      "line_after": {
+        "a": 2.0,
+        "b": 1.0
+      }
+    },
+    "nonfinite_evaluation": {
+      "success": true,
+      "objective_is_nan": true
+    },
+    "numpy_id_selection": {
+      "error_type": "ValueError",
+      "error": "The truth value of an array with more than one element is ambiguous. Use a.any() or a.all()"
+    },
+    "q_gaussian_q1": {
+      "error_type": "ZeroDivisionError",
+      "error": "float division by zero"
+    },
+    "versions": {
+      "lhcoptics": "0.8.2",
+      "xtrack": "0.111.6",
+      "xpart": "0.23.18",
+      "xfields": "0.27.2",
+      "xobjects": "0.6.10",
+      "xdeps": "0.10.20",
+      "numpy": "2.2.6",
+      "scipy": "1.15.2",
+      "pytest": "8.3.5"
+    }
+  },
+  "limitations": [
+    "No independent numerical certification of generated lattice magnet values.",
+    "No exhaustive validation of physics formulas.",
+    "No large production tracking campaign or batch submission.",
+    "Installed lhcoptics snapshot only; no upstream repository test suite run.",
+    "Static defects are identified as source findings, not all reproduced at runtime."
+  ],
+  "artifact_checks": {
+    "html_parsed": true,
+    "local_links_resolve": true,
+    "named_function_rows": 2601,
+    "visual_browser_check": "Unavailable: no browser exposed in this session."
+  }
+}

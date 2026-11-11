@@ -18,3 +18,7 @@ from_satya/
 .DS_Store
 .pytest_cache/
 *.pyc
+
+# Presentation previews and machine-local dependencies; retain build sources.
+presentation/.build/*
+!presentation/.build/*.mjs
