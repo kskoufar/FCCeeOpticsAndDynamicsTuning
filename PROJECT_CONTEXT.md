@@ -9,8 +9,9 @@ The user has selected **GitHub hosting under personal account `kskoufar`** for
 unchanged upstream checkout, preserving its Git history. Both source
 repositories and the destination's retained artifacts have been preserved.
 The user has authorized an initial commit/push to `development` and a first
-baseline check. The checkpoint is being prepared for publication; successful
-remote synchronization must be verified before it is reported as complete.
+baseline check. The checkpoint is committed locally as `cb174a1`; publication
+is waiting for GitHub authentication. Successful remote synchronization must
+be verified before it is reported as complete.
 No toolkit algorithms have been changed or added, and no upstream pull request
 has been opened.
 
@@ -313,8 +314,10 @@ between upstream tracked files and the destination's existing files. The
 original source checkout was not altered. The user subsequently created the
 fork and supplied its URL; the assistant verified its parent/source using
 GitHub's public API, fetched `origin/main`, and set local `origin/HEAD` to
-`origin/main`. No new commits, pushes, or pull requests have been made. Project
-documents and existing artifacts remain untracked and have not been uploaded.
+`origin/main`. The user then authorized the first checkpoint. Project documents
+and retained artifacts are now committed on local `development`; the initial
+HTTPS push failed for missing credentials, and existing SSH authentication was
+not available. Nothing has been uploaded and no pull request has been opened.
 
 ### Remote fork completion
 
@@ -419,7 +422,7 @@ The user authorized the initial push and a first check of the baseline.
 - A machine-local `node_modules` symlink and generated presentation build
   outputs are excluded from publication; the five `.mjs` sources are retained.
 - README identifies the development fork and links to this context. Local
-  document links will be checked before committing.
+  document links and `git diff --cached --check` passed before committing.
 
 These checks establish a tested initial repository checkpoint, not complete
 collider/booster physics validation. No full error-ramp correction, DA/MA scan,
@@ -444,6 +447,7 @@ booster study, or production tracking campaign has been run for this checkpoint.
 | 2026-11-11 | User supplied the created fork URL. GitHub public API confirmed `fork: true`, parent/source `xsuite/fccee_xsuite_tuning`, public visibility, and default `main`. Fetched `origin/main` at `4a86f2c` and set `origin/HEAD`. | Fork and local connection verified; no new commits, pushes, or toolkit changes. |
 | 2026-11-11 | User explicitly requested the first push and a first check before continuing. | Initial checkpoint commit/push and existing focused checks authorized; later toolkit implementation remains unapproved. |
 | 2026-11-11 | Ran the existing focused suite (97 passed), checked retained archive/JSON integrity and unchanged upstream toolkit files, prepared README/context and publication ignore rules. | Checkpoint prepared; remote publication still to be verified. |
+| 2026-11-11 | Created checkpoint `cb174a1`. HTTPS push had no credentials; verified-host SSH authentication also failed. Downloaded and checksum-verified the official GitHub CLI into a temporary folder and started browser authorization for `kskoufar`. | Local commit ready; push awaits the user's GitHub sign-in. No authentication codes or tokens are recorded here. |
 
 For future updates, summarize actual decisions and evidence here. Keep the
 current status accurate, distinguish user requirements from proposals, and
