@@ -44,6 +44,10 @@ the information, quality, and implementation of each agreed increment.
   project documentation and retained artifacts, plus running the existing
   focused tests. It does not approve later toolkit implementation or upstream
   pull requests. Check the context for the actual result of that publication.
+- Initial publication succeeded after the user completed GitHub CLI sign-in as
+  `kskoufar`. `development` tracks `origin/development`; `main` remains the
+  upstream baseline and the fork's default branch. The existing suite passed
+  97 tests. Future work starts with the user's review of this checkpoint.
 
 ## Source and validation discipline
 

@@ -9,9 +9,11 @@ The user has selected **GitHub hosting under personal account `kskoufar`** for
 unchanged upstream checkout, preserving its Git history. Both source
 repositories and the destination's retained artifacts have been preserved.
 The user has authorized an initial commit/push to `development` and a first
-baseline check. The checkpoint is committed locally as `cb174a1`; publication
-is waiting for GitHub authentication. Successful remote synchronization must
-be verified before it is reported as complete.
+baseline check. The checkpoint is **published on `development`**:
+[`development` on GitHub](https://github.com/kskoufar/FCCeeOpticsAndDynamicsTuning/tree/development).
+The content checkpoint is `cb174a1`; its publication log is `5c9bd1b`. The first
+remote check confirmed `development` at `5c9bd1b` and `main` unchanged at
+`4a86f2c`. This document update records the successful publication.
 No toolkit algorithms have been changed or added, and no upstream pull request
 has been opened.
 
@@ -23,10 +25,11 @@ public, and default branch `main`. The assistant fetched the fork successfully.
 No GitHub integration installation was needed for read-only fork verification.
 Publishing the approved checkpoint uses Git authentication on this machine.
 
-The local working branch is `development`; local `main` tracks `upstream/main`.
+The local working branch is `development` and tracks `origin/development`;
+local `main` tracks `upstream/main`.
 `main` and fetched `origin/main` retain upstream baseline
 `4a86f2c0cb89c23d1173a34aa1a89a6850b9f459`. `development` is the approved
-checkpoint branch. `origin/HEAD` points to `origin/main`. `origin` targets the
+checkpoint branch, now published. `origin/HEAD` points to `origin/main`. `origin` targets the
 verified personal fork, and `upstream` targets the original repository.
 The checkpoint adds project documentation and historical artifacts plus ignore
 rules for generated presentation files; it does not change toolkit behavior.
@@ -220,7 +223,7 @@ the focused tests passed. Further physics studies need their own agreed scope.
 
 | Phase | Bounded purpose | Evidence for the user's review |
 | --- | --- | --- |
-| 1. Preserve the baseline | Fork and local connection complete; first checkpoint publication authorized. Existing focused tests run without modifying the user's Xsuite environment. | 97 tests passed; repository/artifact checks passed. Full correction and DA/MA runs have not been executed. |
+| 1. Preserve the baseline | Fork, local connection, and first checkpoint publication complete. Existing focused tests run without modifying the user's Xsuite environment. | 97 tests passed; repository/artifact checks passed; remote publication verified. Full correction and DA/MA runs have not been executed. |
 | 2. Make machine assumptions explicit | Move selected names/families/observation points into small settings; preserve LCC Z behavior and establish a fixed-energy booster example once its model is selected. | Focused proposed API, unchanged collider results within agreed tolerances, and a separately identified booster check. |
 | 3. First performance integration | Add selected particle-generation and DA/MA numerical analysis helpers around the existing saved-machine workflow. | Explicit grid/launch conventions, particle-ID and loss checks, reproducibility, and comparison with the corresponding source workflow under matching settings. |
 | 4. Frequency maps and beam survival | Add separately callable tune extraction, frequency maps, survival curves, and justified fit summaries. | Known-signal tune checks, excluded-particle reporting, fit limitations, and a small representative tracking example. |
@@ -315,9 +318,11 @@ original source checkout was not altered. The user subsequently created the
 fork and supplied its URL; the assistant verified its parent/source using
 GitHub's public API, fetched `origin/main`, and set local `origin/HEAD` to
 `origin/main`. The user then authorized the first checkpoint. Project documents
-and retained artifacts are now committed on local `development`; the initial
-HTTPS push failed for missing credentials, and existing SSH authentication was
-not available. Nothing has been uploaded and no pull request has been opened.
+and retained artifacts are committed and published on `development`. The
+initial HTTPS push lacked credentials and existing SSH authentication was not
+available; the user then completed GitHub CLI browser sign-in as `kskoufar`.
+The authenticated HTTPS push succeeded and the remote refs were verified.
+No pull request has been opened.
 
 ### Remote fork completion
 
@@ -329,11 +334,12 @@ require copying or cloning the local folder again.
 
 This step is complete. The user created the fork on GitHub as `kskoufar` and
 provided `https://github.com/kskoufar/FCCeeOpticsAndDynamicsTuning.git`.
-The remote exposes `main` at `4a86f2c`; `development` has not been published.
+The remote exposes `main` at `4a86f2c` and the published `development` checkpoint.
 The local `origin` matches the supplied URL. Fork metadata and remote refs were
 verified and `origin/main` fetched without changing the working branch or
 toolkit files. Publishing project-specific commits remains a separately
-approved action.
+approved action; the user subsequently authorized and completed the first
+checkpoint publication with the assistant.
 
 ### GitLab alternative considered, not selected
 
@@ -376,7 +382,7 @@ later feature work is not covered by that approval.
 
 ## Decisions still needed
 
-- Review of the first checkpoint and approval or amendment of the
+- User review of the published first checkpoint and approval or amendment of the
   implementation roadmap. Hosting and first checkpoint publication are decided.
 - Scope/approval for full correction or performance tracking benchmarks and
   any later implementation/publication batches.
@@ -428,6 +434,14 @@ These checks establish a tested initial repository checkpoint, not complete
 collider/booster physics validation. No full error-ramp correction, DA/MA scan,
 booster study, or production tracking campaign has been run for this checkpoint.
 
+Publication succeeded after the user completed GitHub CLI sign-in as `kskoufar`.
+The local branch now tracks `origin/development`. A separate remote-ref check
+confirmed the first published tip `5c9bd1b`; remote `main` remained at `4a86f2c`.
+Only documentation/status updates followed the test run; toolkit code and
+reference data remain at the tested upstream baseline. The fork's default
+branch remains `main`; use the `development` link above to view this project
+checkpoint and its context documents.
+
 ## Discussion and approval log
 
 | Date | Item | Status |
@@ -448,6 +462,7 @@ booster study, or production tracking campaign has been run for this checkpoint.
 | 2026-11-11 | User explicitly requested the first push and a first check before continuing. | Initial checkpoint commit/push and existing focused checks authorized; later toolkit implementation remains unapproved. |
 | 2026-11-11 | Ran the existing focused suite (97 passed), checked retained archive/JSON integrity and unchanged upstream toolkit files, prepared README/context and publication ignore rules. | Checkpoint prepared; remote publication still to be verified. |
 | 2026-11-11 | Created checkpoint `cb174a1`. HTTPS push had no credentials; verified-host SSH authentication also failed. Downloaded and checksum-verified the official GitHub CLI into a temporary folder and started browser authorization for `kskoufar`. | Local commit ready; push awaits the user's GitHub sign-in. No authentication codes or tokens are recorded here. |
+| 2026-11-11 | User completed browser authorization; CLI confirmed sign-in as `kskoufar`. Pushed `development` successfully with upstream tracking and verified remote tip `5c9bd1b` and unchanged `main` at `4a86f2c`. | First checkpoint published. User review and later implementation scope remain pending. |
 
 For future updates, summarize actual decisions and evidence here. Keep the
 current status accurate, distinguish user requirements from proposals, and
