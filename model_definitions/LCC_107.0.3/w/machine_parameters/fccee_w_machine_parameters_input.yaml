@@ -1,0 +1,11 @@
+# Generated from ACC-models at LCC_107.0.3. Energy in GeV, RF frequency in Hz.
+mode_dict:
+  w:
+    coupling: 0.001
+    mode: w
+    energy: 80.0
+    number of bunches: 1600
+    rf_freq: 400000000.0
+    h: 121200
+    xi_y_max: 0.08469364382249009
+    bs_lengthening: 1.3

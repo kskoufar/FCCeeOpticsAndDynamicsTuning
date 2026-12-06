@@ -11,7 +11,7 @@ import xtrack as xt
 @pytest.fixture
 def recipe(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
-    return importlib.import_module('error_recipe')
+    return importlib.import_module('optics_tuning.error_recipe')
 
 
 def split_sextupole():
@@ -47,6 +47,11 @@ def test_sextupole_halves_share_errors_across_thin_inserts(recipe, monkeypatch):
         recipe.install_errors(line)
     assert metadata['magnets']['sfx1r.0']['names'] == groups[0]['names']
     assert 'sfx1r.2' not in metadata['magnets']
+    assert 'on_errors' not in line.vars
+    for switch in ('on_error_alignment', 'on_error_girder', 'on_error_field', 'on_error_bpm'):
+        assert line[switch] == 0.
+    line['on_error_field'] = 1.
+    line['on_error_alignment'] = 1.
     for key in recipe.AXES.values():
         values = [getattr(line[n], key) for n in groups[0]['names']]
         np.testing.assert_array_equal(values, np.repeat(values[0], 4))
@@ -55,7 +60,9 @@ def test_sextupole_halves_share_errors_across_thin_inserts(recipe, monkeypatch):
     assert errors[0] != 0.
     assert line['ocx.0'].main_order == 3
     assert line['decx.0'].main_order == 4
-    line['on_errors'] = 0.
+    line['on_error_alignment'] = 0.
+    assert line[groups[0]['names'][0]].knl_rel[2] == errors[0]
+    line['on_error_field'] = 0.
     for name in groups[0]['names']:
         assert line[name].shift_y == 0.
         assert line[name].knl_rel[2] == 0.

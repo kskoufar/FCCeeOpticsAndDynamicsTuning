@@ -11,7 +11,7 @@ import xtrack as xt
 @pytest.fixture
 def tune_module(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
-    return importlib.import_module('corr_tune')
+    return importlib.import_module('optics_tuning.corr_tune')
 
 
 @pytest.mark.parametrize('family_expressions', [False, True])

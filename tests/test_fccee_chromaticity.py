@@ -1,6 +1,7 @@
 """Family offsets, chromaticity targets, and restoration of response probes."""
 
 from pathlib import Path
+from runpy import run_path
 import importlib
 from types import SimpleNamespace
 
@@ -13,7 +14,7 @@ import xtrack as xt
 @pytest.fixture
 def chromaticity_module(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
-    return importlib.import_module('corr_chromaticity')
+    return importlib.import_module('optics_tuning.corr_chromaticity')
 
 
 def sextupole_line():
@@ -78,10 +79,16 @@ def test_chromaticity_installer_rejects_existing_knob(chromaticity_module):
     assert 'on_chromaticity_corr' not in line.vars
 
 
-def test_chromaticity_response_and_ideal_targets(chromaticity_module, monkeypatch):
+@pytest.mark.parametrize('mode', ['legacy_additive', 'additive', 'scale'])
+def test_chromaticity_response_and_ideal_targets(chromaticity_module, monkeypatch, mode):
     line = sextupole_line()
     line['on_nonlinear'] = 1.
-    knobs = chromaticity_module.install_chromaticity_knobs(line)
+    if mode == 'legacy_additive':
+        knobs = chromaticity_module.install_chromaticity_knobs(line)
+    else:
+        from lattice_preparation.knobs import install_chromaticity_knobs
+        knobs = install_chromaticity_knobs(line, type=mode)
+    initial_value = 1. if mode == 'scale' else 0.
     natural, ideal = np.array([-30., -40.]), np.array([2., 3.])
     matrix = np.array([[10., 20., 3., 4.], [-1., -2., -30., -40.]])
     calls = []
@@ -94,7 +101,7 @@ def test_chromaticity_response_and_ideal_targets(chromaticity_module, monkeypatc
             assert kwargs['radiation_integrals'] is False
         calls.append(line['on_nonlinear'])
         values = natural + line['on_nonlinear'] * (ideal - natural)
-        values += matrix @ np.array(line.get(knobs))
+        values += matrix @ (np.array(line.get(knobs)) - initial_value)
         return xd.Table(dict(name=np.array(['ip']), particle_on_co=object(),
                              completed_init='periodic', periodic=True, dqx=values[0], dqy=values[1]),
                         col_names=['name'])
@@ -112,7 +119,8 @@ def test_chromaticity_response_and_ideal_targets(chromaticity_module, monkeypatc
     np.testing.assert_allclose(opt.response.matrix, matrix)
     assert line['on_nonlinear'] == 1.
     assert opt.reference is reference
-    np.testing.assert_array_equal(line.get(knobs), np.zeros(4))
+    assert opt.nominal_knob_values == dict.fromkeys(knobs, initial_value)
+    np.testing.assert_array_equal(line.get(knobs), np.full(4, initial_value))
     np.testing.assert_array_equal(opt.ideal_chromaticities, ideal)
     assert calls[1:] == [1.] * 9  # Default-action setup and eight probes.
     line['on_nonlinear'] = 1.

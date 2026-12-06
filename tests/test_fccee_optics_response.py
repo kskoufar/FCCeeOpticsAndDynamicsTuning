@@ -12,7 +12,7 @@ import xtrack as xt
 @pytest.fixture
 def optics_installer(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
-    return importlib.import_module('corr_optics').install_optics_knobs
+    return importlib.import_module('optics_tuning.corr_optics').install_optics_knobs
 
 
 def test_install_optics_knobs_preserves_families_and_groups_repeated_elements(optics_installer):
@@ -23,7 +23,7 @@ def test_install_optics_knobs_preserves_families_and_groups_repeated_elements(op
     line.ref['qf'].k1 = line.ref['family']
     line['on_corr_optics'] = 0.
     knobs = optics_installer(line)
-    assert knobs == ['dk1_corr_optimics_qf', 'dk1_corr_optimics_qd']
+    assert knobs == ['dk1_corr_optics_qf', 'dk1_corr_optics_qd']
     assert line.metadata['correction_knobs']['optics']['quadrupoles'] == ['qf', 'qd']
     assert line['on_corr_optics'] == 1.
     assert all(line[knob] == 0. for knob in knobs)
@@ -44,7 +44,7 @@ def test_install_optics_knobs_rejects_reinstallation(optics_installer, tmp_path,
     line = xt.Line(elements=[xt.Quadrupole(length=.4, k1=.5)], element_names=['q'])
     optics_installer(line)
     line['on_corr_optics'] = 0.
-    line['dk1_corr_optimics_q'] = .02
+    line['dk1_corr_optics_q'] = .02
     if round_trip:
         path = tmp_path / 'line.json'
         line.to_json(path)
@@ -54,7 +54,7 @@ def test_install_optics_knobs_rejects_reinstallation(optics_installer, tmp_path,
         optics_installer(line)
     assert str(line.ref['q'].k1.xdeps.expr) == before
     assert line['on_corr_optics'] == 0.
-    assert line['dk1_corr_optimics_q'] == .02
+    assert line['dk1_corr_optics_q'] == .02
     line['on_corr_optics'] = .5
     assert line.get('q').k1 == pytest.approx(.51)
 
@@ -64,14 +64,14 @@ def test_install_optics_knobs_rejects_existing_knob_before_changes(optics_instal
                              xt.Quadrupole(length=.4, k1=-.5)],
                    element_names=['qf', 'qd'])
     line['family'] = -.5
-    line['dk1_corr_optimics_qd'] = 2 * line.ref['family']
+    line['dk1_corr_optics_qd'] = 2 * line.ref['family']
     with pytest.raises(AssertionError, match='knobs already exist'):
         optics_installer(line)
-    assert 'dk1_corr_optimics_qf' not in line.vars
+    assert 'dk1_corr_optics_qf' not in line.vars
     assert 'on_corr_optics' not in line.vars
     assert 'correction_knobs' not in line.metadata
     line['family'] = -.6
-    assert line['dk1_corr_optimics_qd'] == pytest.approx(-1.2)
+    assert line['dk1_corr_optics_qd'] == pytest.approx(-1.2)
     assert line['qf'].k1 == .5
     assert line['qd'].k1 == -.5
 
@@ -79,7 +79,7 @@ def test_install_optics_knobs_rejects_existing_knob_before_changes(optics_instal
 @pytest.fixture
 def optics_problem(monkeypatch, temp_context_default_func):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
-    module = importlib.import_module('corr_optics')
+    module = importlib.import_module('optics_tuning.corr_optics')
     env = xt.Environment(particle_ref=xt.Particles(p0c=10e9))
     env['family'] = 0.001
     env['trim'] = 0.0

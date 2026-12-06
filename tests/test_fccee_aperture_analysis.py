@@ -1,15 +1,11 @@
 """Launch conventions and loss bookkeeping for the standalone 6D analysis."""
-import importlib.util
-from pathlib import Path
+import importlib
 from types import SimpleNamespace
 
 import numpy as np
 import xtrack as xt
 
-spec = importlib.util.spec_from_file_location('fccee_aperture',
-    Path(__file__).resolve().parents[1] / '004_da_ma_6d.py')
-analysis = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(analysis)
+analysis = importlib.import_module('performance_observables.da_ma_6d')
 
 
 def test_ma_actions_and_eight_phase_directions():

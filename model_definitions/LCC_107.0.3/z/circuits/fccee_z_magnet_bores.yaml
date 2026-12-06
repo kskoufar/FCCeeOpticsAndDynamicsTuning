@@ -1,0 +1,123 @@
+# Frozen model input: read when requested; never generated or changed by construction.
+# Magnet bore 1 is inner. Bore 2 is outer and is called aperture 2 in the field tables.
+# Clockwise positron assignments use the accepted native-survey/layout convention.
+# Counterclockwise electron assignments are extrapolated as 3 - positron aperture.
+# The electron key describes the beam; the 107 JSON itself contains only positrons.
+# The user confirmed that input error tables exclude the beam-coordinate conversion.
+# Error inputs use the adopted common clockwise source convention.
+STATUS: 'Frozen magnet bore assignments; beam-coordinate conversion required (user-confirmed).'
+
+BEAM_DIRECTIONS:
+  fccee_p_ring: clockwise
+  fccee_e_ring: counterclockwise
+
+# Rows to print; the assignments below also cover adjacent suppressors.
+ARCS: [ARC12, ARC23, ARC34, ARC45, ARC56, ARC67, ARC78, ARC81]
+
+# Beam name -> physical ARC/DS region -> aperture number.
+BEAM_APERTURES:
+  fccee_p_ring:
+    DS1R: 2
+    ARC12: 2
+    DS2L: 2
+    DS2R: 1
+    ARC23: 1
+    DS3L: 1
+    DS3R: 2
+    ARC34: 2
+    DS4L: 2
+    DS4R: 1
+    ARC45: 1
+    DS5L: 1
+    DS5R: 2
+    ARC56: 2
+    DS6L: 2
+    DS6R: 1
+    ARC67: 1
+    DS7L: 1
+    DS7R: 2
+    ARC78: 2
+    DS8L: 2
+    DS8R: 1
+    ARC81: 1
+    DS1L: 1
+  fccee_e_ring:
+    DS1R: 1
+    ARC12: 1
+    DS2L: 1
+    DS2R: 2
+    ARC23: 2
+    DS3L: 2
+    DS3R: 1
+    ARC34: 1
+    DS4L: 1
+    DS4R: 2
+    ARC45: 2
+    DS5L: 2
+    DS5R: 1
+    ARC56: 1
+    DS6L: 1
+    DS6R: 2
+    ARC67: 2
+    DS7L: 2
+    DS7R: 1
+    ARC78: 1
+    DS8L: 1
+    DS8R: 2
+    ARC81: 2
+    DS1L: 2
+
+# JSON markers bounding each physical region, ordered along the selected beam.
+# Positions are read from the loaded line; no stored distances or catalogue labels.
+# Electron pairs are reversed extrapolations; the 107 JSON has no electron line.
+REGION_BOUNDARIES:
+  fccee_p_ring:
+    DS1R: [end_straight_start_ds_ipa, end_ds_start_arc_ipa]
+    ARC12: [end_ds_start_arc_ipa, end_arc_start_ds_ipb]
+    DS2L: [end_arc_start_ds_ipb, end_ds_start_straight_ipb]
+    DS2R: [end_straight_start_ds_ipb, end_ds_start_arc_ipb]
+    ARC23: [end_ds_start_arc_ipb, end_arc_start_ds_ipd]
+    DS3L: [end_arc_start_ds_ipd, end_ds_start_straight_ipd]
+    DS3R: [end_straight_start_ds_ipd, end_ds_start_arc_ipd]
+    ARC34: [end_ds_start_arc_ipd, end_arc_start_ds_ipf]
+    DS4L: [end_arc_start_ds_ipf, end_ds_start_straight_ipf]
+    DS4R: [end_straight_start_ds_ipf, end_ds_start_arc_ipf]
+    ARC45: [end_ds_start_arc_ipf, end_arc_start_ds_ipg]
+    DS5L: [end_arc_start_ds_ipg, end_ds_start_straight_ipg]
+    DS5R: [end_straight_start_ds_ipg, end_ds_start_arc_ipg]
+    ARC56: [end_ds_start_arc_ipg, end_arc_start_ds_iph]
+    DS6L: [end_arc_start_ds_iph, end_ds_start_straight_iph]
+    DS6R: [end_straight_start_ds_iph, end_ds_start_arc_iph]
+    ARC67: [end_ds_start_arc_iph, end_arc_start_ds_ipj]
+    DS7L: [end_arc_start_ds_ipj, end_ds_start_straight_ipj]
+    DS7R: [end_straight_start_ds_ipj, end_ds_start_arc_ipj]
+    ARC78: [end_ds_start_arc_ipj, end_arc_start_ds_ipl]
+    DS8L: [end_arc_start_ds_ipl, end_ds_start_straight_ipl]
+    DS8R: [end_straight_start_ds_ipl, end_ds_start_arc_ipl]
+    ARC81: [end_ds_start_arc_ipl, end_arc_start_ds_ipa]
+    DS1L: [end_arc_start_ds_ipa, end_ds_start_straight_ipa]
+  fccee_e_ring:
+    DS1R: [end_ds_start_arc_ipa, end_straight_start_ds_ipa]
+    ARC12: [end_arc_start_ds_ipb, end_ds_start_arc_ipa]
+    DS2L: [end_ds_start_straight_ipb, end_arc_start_ds_ipb]
+    DS2R: [end_ds_start_arc_ipb, end_straight_start_ds_ipb]
+    ARC23: [end_arc_start_ds_ipd, end_ds_start_arc_ipb]
+    DS3L: [end_ds_start_straight_ipd, end_arc_start_ds_ipd]
+    DS3R: [end_ds_start_arc_ipd, end_straight_start_ds_ipd]
+    ARC34: [end_arc_start_ds_ipf, end_ds_start_arc_ipd]
+    DS4L: [end_ds_start_straight_ipf, end_arc_start_ds_ipf]
+    DS4R: [end_ds_start_arc_ipf, end_straight_start_ds_ipf]
+    ARC45: [end_arc_start_ds_ipg, end_ds_start_arc_ipf]
+    DS5L: [end_ds_start_straight_ipg, end_arc_start_ds_ipg]
+    DS5R: [end_ds_start_arc_ipg, end_straight_start_ds_ipg]
+    ARC56: [end_arc_start_ds_iph, end_ds_start_arc_ipg]
+    DS6L: [end_ds_start_straight_iph, end_arc_start_ds_iph]
+    DS6R: [end_ds_start_arc_iph, end_straight_start_ds_iph]
+    ARC67: [end_arc_start_ds_ipj, end_ds_start_arc_iph]
+    DS7L: [end_ds_start_straight_ipj, end_arc_start_ds_ipj]
+    DS7R: [end_ds_start_arc_ipj, end_straight_start_ds_ipj]
+    ARC78: [end_arc_start_ds_ipl, end_ds_start_arc_ipj]
+    DS8L: [end_ds_start_straight_ipl, end_arc_start_ds_ipl]
+    DS8R: [end_ds_start_arc_ipl, end_straight_start_ds_ipl]
+    ARC81: [end_arc_start_ds_ipa, end_ds_start_arc_ipl]
+    DS1L: [end_ds_start_straight_ipa, end_arc_start_ds_ipa]

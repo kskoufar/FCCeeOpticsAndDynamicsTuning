@@ -19,6 +19,9 @@ from_satya/
 .pytest_cache/
 *.pyc
 
-# Presentation previews and machine-local dependencies; retain build sources.
-presentation/.build/*
-!presentation/.build/*.mjs
+# Downloaded lattices; keep local knob/error definitions visible to Git.
+/model_definitions/*/*/lattices/*.json
+/model_definitions/*/*/circuits/*.xlsx
+/model_definitions/*/*/errors/LT50+WIRE180_seed*.coo
+/prepared_lattices/
+/.cache/acc_model_sources/

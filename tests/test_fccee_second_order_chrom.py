@@ -12,7 +12,7 @@ import xtrack as xt
 @pytest.fixture
 def module(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
-    return importlib.import_module('corr_second_order_chrom')
+    return importlib.import_module('optics_tuning.corr_second_order_chrom')
 
 
 def quad_line():
