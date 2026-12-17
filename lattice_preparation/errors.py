@@ -42,13 +42,13 @@ from scipy.constants import c
 # The correction workflow imports this package; VS Code cells import from this folder.
 if __package__:
     from .circuits_and_families import (
-        MAGNET_CATEGORIES, _inventory, preparation_table,
+        MAGNET_CATEGORIES, UNCATALOGUED, _inventory, preparation_table, has_installed_field_errors,
         main_field, main_order_error, remember_main_field, main_field_expression,
         nominal_component_name, _capture_field_expression)
     from .knobs import _custom_layers, _has_additive_knob
 else:
     from circuits_and_families import (
-        MAGNET_CATEGORIES, _inventory, preparation_table,
+        MAGNET_CATEGORIES, UNCATALOGUED, _inventory, preparation_table, has_installed_field_errors,
         main_field, main_order_error, remember_main_field, main_field_expression,
         nominal_component_name, _capture_field_expression)
     from knobs import _custom_layers, _has_additive_knob
@@ -225,7 +225,7 @@ def select_error_elements(definition, magnets_by_family, assignments):
         pattern = re.compile(definition['family_pattern'])
         matching_elements = set()
         for family, rows in magnets_by_family.items():
-            if family is not None and pattern.fullmatch(family):
+            if family not in (None, UNCATALOGUED) and pattern.fullmatch(family):
                 for row in rows:
                     matching_elements.update(row['elements'])
         names = [name for name in names if name in matching_elements]
@@ -438,20 +438,25 @@ def _misalignment_parameters(defaults, overrides, alignment_scales):
     return parameters
 
 
-def _sample_misalignments(rng, name, parameters, truncation, summary):
-    """Draw each displacement contribution independently for one magnet."""
+def _sample_misalignments(rng, parameters, truncation, *, bpm=None):
+    """Draw each displacement once. Keep separate terms when several add on one axis."""
     alignment = {}
     for axis, terms in parameters.items():
+        contributions = []
         for term in terms:
             # Keep the original draw order, including zero-width terms.
             draw = truncated_normal(rng, truncation)
-            systematic = term['systematic']
-            random = term['random_sigma'] * draw
-            total = alignment.setdefault(axis, dict(systematic=0., random=0.))
-            total['systematic'] += systematic
-            total['random'] += random
-            summary.append(dict(element_name=name, axis=axis, definition=term['definition'],
-                                name=term['name'], systematic=systematic, random=random))
+            entry = dict(definition=term['definition'], name=term['name'],
+                         systematic=term['systematic'], random=term['random_sigma'] * draw)
+            if bpm is not None:
+                entry.update(element_name=bpm, axis=axis)
+            contributions.append(entry)
+        if len(contributions) == 1 and bpm is None:
+            alignment[axis] = contributions[0]
+        else:
+            alignment[axis] = dict(systematic=sum(t['systematic'] for t in contributions),
+                                   random=sum(t['random'] for t in contributions),
+                                   contributions=contributions)
     return alignment
 
 
@@ -907,7 +912,6 @@ def sample_errors(line, error_definitions, magnets_by_family, seed=12345, *,
 
     # Sample each magnet's placement, magnetic centre and field harmonics, in that order.
     records = {}
-    misalignment_summary = []
     for group in groups:
         name = group['names'][0]
         category = group['category']
@@ -915,8 +919,7 @@ def sample_errors(line, error_definitions, magnets_by_family, seed=12345, *,
         alignment_parameters = _misalignment_parameters(
             misalignment_defaults[name], patch.get('misalignment', {}), alignment_scales)
         centre = centre_parameters[name]
-        alignment = _sample_misalignments(
-            rng, name, alignment_parameters, truncation, misalignment_summary)
+        alignment = _sample_misalignments(rng, alignment_parameters, truncation)
         record = dict(category=category, names=[name], girder=group['girder'],
                       arc_index=group['arc_index'], alignment=alignment, field_errors={},
                       main_order=group['order'], main_is_skew=group['main_is_skew'])
@@ -950,10 +953,7 @@ def sample_errors(line, error_definitions, magnets_by_family, seed=12345, *,
         patch = overrides.get(name, {}).get('bpm_readout', {})
         if isinstance(bpm_defaults, list):
             parameters = _misalignment_parameters(bpm_parameters[parent], patch, alignment_scales)
-            summary = []
-            bpm_samples[name] = _sample_misalignments(rng, name, parameters, truncation, summary)
-            for axis, values in bpm_samples[name].items():
-                values['contributions'] = [row for row in summary if row['axis'] == axis]
+            bpm_samples[name] = _sample_misalignments(rng, parameters, truncation, bpm=name)
             continue
         # Retain the original global dictionary and draw order for older recipes.
         parameters = _statistical_parameters(bpm_defaults, patch, alignment_scales)
@@ -988,7 +988,6 @@ def sample_errors(line, error_definitions, magnets_by_family, seed=12345, *,
         ],
         selection_counts=selection_counts,
         groups=groups,
-        misalignment_error_summary=misalignment_summary,
         magnets=records, girders=girder_records, bpm_samples=bpm_samples)
 
 
@@ -1066,9 +1065,6 @@ def _magnets_with_field_errors(sampled_errors):
 
 def _check_field_references(line, sampled_errors):
     """Check external rigidity and the saved nominal strength before adding field errors."""
-    metadata = line.metadata.get('tuning_errors', {})
-    installed = {row['element_name'] for row in metadata.get('field_error_summary', [])
-                 if row['status'] == 'applied'}
     nominal_fields = line.metadata.get('nominal_fields', {})
     checked_rigidity = False
     for name, _, fields in _magnets_with_field_errors(sampled_errors):
@@ -1076,7 +1072,8 @@ def _check_field_references(line, sampled_errors):
         if 'external' in references and not checked_rigidity:
             external_field_rigidity(line)
             checked_rigidity = True
-        if name in installed and name not in nominal_fields and references & {'initial', 'live'}:
+        if (name not in nominal_fields and references & {'initial', 'live'}
+                and has_installed_field_errors(line, name)):
             raise ValueError(f'No saved nominal field for {name!r}; reload the nominal model before adding relative errors')
 
 
@@ -1137,22 +1134,25 @@ def _start_error_family(line, samples, switch):
     return metadata
 
 
-def _record_offsets(existing, additions, metadata, recipe):
-    """Keep the original offsets and record the source and seed of later additions."""
-    if not existing and recipe is metadata['installations'][0]:
-        existing.update(deepcopy(additions))
-        return
-    for axis, value in additions.items():
+def _record_offsets(existing, additions, metadata, recipe, *, category=None):
+    """Keep the total for each axis and the individual contributions to repeated offsets."""
+    for axis, value in deepcopy(additions).items():
+        terms = value.get('contributions', [value])
+        if recipe is not metadata['installations'][0]:
+            for term in terms:
+                term.update(source=recipe['source'], seed=recipe['seed'])
+                if category is not None:
+                    term['category'] = category
         if axis not in existing:
-            existing[axis] = dict(deepcopy(value), source=recipe['source'], seed=recipe['seed'])
+            existing[axis] = value
             continue
-        old = existing[axis]
-        if 'contributions' not in old:
-            old['contributions'] = [dict(systematic=old['systematic'], random=old['random'],
-                source=old.get('source', metadata['source']), seed=old.get('seed', metadata['seed']))]
-        old['contributions'].append(dict(deepcopy(value), source=recipe['source'], seed=recipe['seed']))
-        old['systematic'] += value['systematic']
-        old['random'] += value['random']
+        total = existing[axis]
+        if 'contributions' not in total:
+            total = dict(systematic=total['systematic'], random=total['random'], contributions=[total])
+            existing[axis] = total
+        total['contributions'].extend(terms)
+        total['systematic'] += value['systematic']
+        total['random'] += value['random']
 
 
 def _error_knob(line, name, initial=1.):
@@ -1179,12 +1179,6 @@ def install_magnet_misalignment_errors(line, sampled_errors):
     """Install magnet placement. Each SSS sextupole receives its quadrupole motion plus its residual."""
     metadata = _start_error_family(line, sampled_errors, 'on_error_alignment')
     recipe = sampled_errors['recipe']
-    rows = deepcopy(sampled_errors.get('misalignment_error_summary', []))
-    if recipe is not metadata['installations'][0]:
-        for row in rows:
-            row.update(source=recipe['source'], seed=recipe['seed'],
-                       category=sampled_errors['magnets'][row['element_name']]['category'])
-    metadata.setdefault('misalignment_error_summary', []).extend(rows)
 
     env = line.env
     alignment_switch = env.ref['on_error_alignment']
@@ -1204,7 +1198,8 @@ def install_magnet_misalignment_errors(line, sampled_errors):
         element_samples = record.get('element_errors', {})
         for name in record['names']:
             sample = element_samples.get(name, record)
-            _record_offsets(metadata['magnets'][name]['alignment'], sample['alignment'], metadata, recipe)
+            _record_offsets(metadata['magnets'][name]['alignment'], sample['alignment'], metadata,
+                            recipe, category=category)
             for attr, value in sample['alignment'].items():
                 category_switch = _error_knob(line, f'on_error_{category}_{attr}')
                 expression = value['random'] * alignment_factor * category_switch
@@ -1214,6 +1209,18 @@ def install_magnet_misalignment_errors(line, sampled_errors):
                 # Share only this placement term. The survey places the assembly separately.
                 for sextupole in sextupoles.get(name, ()):
                     _add_alignment(line, sextupole, attr, expression)
+
+
+def get_misalignment_error_summary(line):
+    """List each installed magnet displacement or roll, including separate draws on the same axis."""
+    metadata = line.metadata.get('tuning_errors', {})
+    rows = deepcopy(metadata.get('misalignment_error_summary', []))  # Earlier prepared lines
+    for name, magnet in metadata.get('magnets', {}).items():
+        for axis, value in magnet['alignment'].items():
+            for term in value.get('contributions', [value]):
+                if 'definition' in term:
+                    rows.append(dict(element_name=name, axis=axis, **term))
+    return rows
 
 
 def install_girder_misalignment_errors(line, sampled_errors):
@@ -1467,10 +1474,10 @@ def _prepare_main_fields(line, magnets):
 
 
 def install_magnet_field_errors(line, sampled_errors):
-    """Add the sampled field harmonics to the line and return the accumulated field summary.
+    """Add sampled harmonics and record their installed strengths on each magnet.
 
     The recipe selects a live or initial main strength, an external B_ref, or an absolute normalized strength.
-    Systematic and random contributions have independent switches.
+    Call get_field_error_summary(line) to inspect the installed contributions.
     """
     _check_field_references(line, sampled_errors)
     error_metadata = _start_error_family(line, sampled_errors, 'on_error_field')
@@ -1482,14 +1489,9 @@ def install_magnet_field_errors(line, sampled_errors):
     magnets = list(_magnets_with_field_errors(sampled_errors))
     main_fields, live_multipole_fields = _prepare_main_fields(line, magnets)
 
-    summary = error_metadata.setdefault('field_error_summary', [])
     for name, group, fields in magnets:
         category = sampled_errors['magnets'][group['names'][0]]['category']
         main_order = group['order']
-        main_harmonic = None
-        if main_order is not None:
-            prefix = 'a' if group['main_is_skew'] else 'b'
-            main_harmonic = f'{prefix}{main_order + 1}'
 
         origin = {}
         if recipe is not error_metadata['installations'][0]:
@@ -1499,12 +1501,12 @@ def install_magnet_field_errors(line, sampled_errors):
             for term in harmonic_terms:
                 coefficients = field_error_coefficients(
                     line, name, term, main_order, main_fields[name])
-                summary_row = _field_summary_row(name, main_order, main_harmonic, harmonic,
-                                                 term, coefficients['status'])
-                stored.append(dict(deepcopy(term), **origin))
-                summary_row.update(origin)
+                entry = dict(deepcopy(term), status=coefficients['status'], **origin)
+                if main_order is None:
+                    # A later model declaration must not relabel an earlier absolute error.
+                    entry.update(main_order=None, main_harmonic=None)
+                stored.append(entry)
                 if coefficients['status'] != 'applied':
-                    summary.append(summary_row)
                     continue
 
                 # Store live relative terms in knl_rel/ksl_rel where available.
@@ -1538,35 +1540,38 @@ def install_magnet_field_errors(line, sampled_errors):
                     error_expression *= _error_knob(line, term['switch'])
                 strength_array[array_index] += error_expression
 
-                # Report integrated strengths for both relative and absolute coefficients.
+                # Keep the installation values even if a live main strength changes later.
                 summary_factor = main_fields[name]['strength'] if relative else 1.
-                summary_row.update(
-                    reference=coefficients['reference'],
+                entry.update(
                     reference_strength=coefficients['reference_strength'],
                     systematic_integrated=systematic_coefficient * summary_factor,
                     random_integrated=random_coefficient * summary_factor,
                     target_array=array_name)
-                summary.append(summary_row)
 
         saved = line.metadata.get('nominal_fields', {}).get(name)
         if saved is not None:
             saved['fields_installed'] = True
 
-    return summary
 
-
-def _field_summary_row(name, main_order, main_harmonic, harmonic, term, status):
-    """Record the sampled input and its reference frame alongside the installed strength."""
-    row = dict(element_name=name, error_type=harmonic, definition=term['definition'],
-               main_order=main_order, main_harmonic=main_harmonic, name=term.get('name'))
-    for key in ('error_category', 'reference', 'units', 'reference_radius', 'B_ref',
-                'integrated', 'systematic', 'random', 'reference_frame'):
-        row[key] = term[key]
-    row['status'] = status
-    if 'signs' in term:
-        row.update(signs=deepcopy(term['signs']), source_systematic=term['source_systematic'],
-                   source_random=term['source_random'])
-    return row
+def get_field_error_summary(line):
+    """List each applied or skipped harmonic with its reference and strength at installation."""
+    metadata = line.metadata.get('tuning_errors', {})
+    rows = deepcopy(metadata.get('field_error_summary', []))  # Earlier prepared lines
+    for name, magnet in metadata.get('magnets', {}).items():
+        order = magnet['main_order']
+        prefix = 'a' if magnet['main_is_skew'] else 'b'
+        main = f'{prefix}{order + 1}' if order is not None else None
+        for terms in magnet['field_errors'].values():
+            for term in terms:
+                if 'status' not in term:
+                    continue  # Already included in the earlier summary.
+                row = dict(element_name=name, main_order=order, main_harmonic=main)
+                for key, value in term.items():
+                    if key not in ('random_sigma', 'switch', 'systematic_sign', 'truncation'):
+                        row[key] = deepcopy(value)
+                row['reference'] = field_reference(term)
+                rows.append(row)
+    return rows
 
 
 def _sextupole_trim_selection(line, response, magnets_by_family, exclusions, check_only):
@@ -1606,9 +1611,7 @@ def _sextupole_trim_selection(line, response, magnets_by_family, exclusions, che
                     raise ValueError(f'Expected an unambiguous coupling trim for {name}')
                 knobs[name] = knob
 
-    metadata = line.metadata.get('tuning_errors', {})
-    applied = {row['element_name'] for row in metadata.get('field_error_summary', [])
-               if row['status'] == 'applied'}
+    nominal_fields = line.metadata.get('nominal_fields', {})
     pending_sextupoles = set(table.rows.match(element_type='Sextupole').env_name) if check_only else set()
     magnets = []
     for name, (family, category) in selected.items():
@@ -1621,7 +1624,7 @@ def _sextupole_trim_selection(line, response, magnets_by_family, exclusions, che
             knob = f'dk1sl_coupling_{name}'
         elif knob is None or knob not in line.vars:
             raise ValueError(f'Missing installed coupling knob for {name}')
-        if name in applied and name not in line.metadata.get('nominal_fields', {}):
+        if name not in nominal_fields and has_installed_field_errors(line, name):
             raise ValueError(f'No saved nominal field for {name!r}; reload the nominal lattice')
         magnets.append((name, family, category, knob))
     return magnets
@@ -2010,7 +2013,7 @@ def install_bpm_readout_errors(line, sampled_errors):
 
 def install_static_errors(line, error_definitions, magnets_by_family, magnet_bore_mapping, *,
                           errors_path, seed, survey_seed=None):
-    """Install the static error realization and optional survey for this line."""
+    """Install static errors and optional survey. Return new samples or None for a reused seed."""
     saved = line.metadata.get('tuning_errors', {})
     source = error_definitions.get('SOURCE', errors_path.name)
     same_recipe = any(r['source'] == source and r['seed'] == seed
@@ -2021,7 +2024,7 @@ def install_static_errors(line, error_definitions, magnets_by_family, magnet_bor
         print('Reusing the static errors saved with this line.')
         if survey_seed is not None:
             install_survey_misalignments(line, get_survey_seed(errors_path.parent, survey_seed))
-        return None, saved.get('field_error_summary', [])
+        return None
     sampled_errors = sample_errors(
         line, error_definitions, magnets_by_family, seed=seed,
         magnet_bore_mapping=magnet_bore_mapping, recipe_name=errors_path.name)
@@ -2032,7 +2035,7 @@ def install_static_errors(line, error_definitions, magnets_by_family, magnet_bor
         install_girder_misalignment_errors(line, sampled_errors)
 
     # Field harmonics and magnetic-centre offsets.
-    field_error_summary = install_magnet_field_errors(line, sampled_errors)
+    install_magnet_field_errors(line, sampled_errors)
     install_magnetic_centre_errors(line, sampled_errors)
 
     # Optional correlated placement from the survey. Activate with on_error_survey.
@@ -2042,7 +2045,7 @@ def install_static_errors(line, error_definitions, magnets_by_family, magnet_bor
 
     # Install BPM readout last to include the quadrupole and support offsets.
     install_bpm_readout_errors(line, sampled_errors)
-    return sampled_errors, field_error_summary
+    return sampled_errors
 
 
 def install_errors(line, errors, magnets_by_family, seed=12345, *, magnet_bore_mapping=None):

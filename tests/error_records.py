@@ -118,8 +118,7 @@ def original_recipe_records(metadata):
         'Lattice-frame harmonics; alternate dipole a2/b3/a4 and quad dx signs.'
         if text == 'Field reference_frame is explicit; magnetic-centre shifts retain the inherited arc signs.' else text
         for text in metadata['assumptions']]
-    metadata.pop('field_error_summary', None)
-    metadata.pop('misalignment_error_summary', None)
+    assert 'field_error_summary' not in metadata and 'misalignment_error_summary' not in metadata
     metadata.pop('girder_roll_variables', None)
     metadata['knobs'] = sorted({original_error_name(name) for name in metadata['knobs']})
     counts = Counter()

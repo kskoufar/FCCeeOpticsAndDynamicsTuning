@@ -143,6 +143,7 @@ FINAL_DOUBLET_PREFIXES = ('qd0', 'qf1')
 FINAL_DOUBLET_SEARCH_DISTANCE = 20.0
 CRAB_SEXTUPOLE_PREFIXES = ('scrab',)
 MAGNET_TYPES = ('dipole', 'quadrupole', 'sextupole', 'octupole', 'decapole')
+UNCATALOGUED = 'uncatalogued'  # JSON needs a string key even for magnets without a family.
 MAGNET_CATEGORIES = {f'{area}_{kind}'
                      for area in ('arc', 'straight', 'ip_to_fd', 'fd_to_cs', 'cs_to_ds')
                      for kind in MAGNET_TYPES}
@@ -263,14 +264,21 @@ def _capture_field_expression(expression, original_fields):
     return deepcopy(expression, memo)
 
 
+def has_installed_field_errors(line, name):
+    """Check the magnet's own records before using its strength as a clean reference."""
+    magnets = line.metadata.get('tuning_errors', {}).get('magnets', {})
+    fields = magnets.get(name, {}).get('field_errors', {})
+    return any(term.get('status', 'applied') == 'applied'
+               for terms in fields.values() for term in terms)
+
+
 def remember_main_field(line, name, declared=None):
     """Keep nominal fields before their first error. References survive JSON reload."""
     saved = line.metadata.get('nominal_fields', {})
     if name in saved:
         return saved[name]
     # Older prepared files cannot supply a lost nominal reference reliably.
-    previous = line.metadata.get('tuning_errors', {}).get('field_error_summary', [])
-    if any(row['element_name'] == name and row['status'] == 'applied' for row in previous):
+    if has_installed_field_errors(line, name):
         return None
     field = main_field(line, name, declared)
     record = dict(order=field['order'] if field else None,
@@ -571,7 +579,7 @@ def group_magnets_by_family(line, catalogue, sections):
     """Group lattice elements by catalogue family, circuit, region and lattice-derived magnet category.
 
     Each family maps to rows with circuit, region, category and elements.
-    Lattice magnets absent from the catalogue appear under the family key None.
+    Lattice magnets absent from the catalogue appear under 'uncatalogued'.
     """
     families = dict(catalogue['families'])
     family_by_element = _memberships(families)
@@ -582,7 +590,7 @@ def group_magnets_by_family(line, catalogue, sections):
     group_by_element = {name: group for group in groups for name in group['names']}
     unlisted = [name for group in groups for name in group['names'] if name not in family_by_element]
     if unlisted:
-        families[None] = unlisted
+        families[UNCATALOGUED] = unlisted
 
     mapping = {}
     for family, names in families.items():

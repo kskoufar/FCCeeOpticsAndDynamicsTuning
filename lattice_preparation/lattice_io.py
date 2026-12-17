@@ -293,7 +293,8 @@ def save_lattice(line, path):
     strengths = lens_strengths(line)
     for name, strength in strengths.items():
         data['elements'][name]['scale_strength'] = strength
-    xt.json.dump(data, path)
+    # Keep the magnet and harmonic order in the reports after a reload.
+    xt.json.dump(data, path, sort_keys=False)
     return strengths
 
 
@@ -318,15 +319,17 @@ def _replace_prepared_files(files):
 
 
 def save_prepared_lattices(filename, outputs):
-    """Save each beam's (line, run parameters). A two-beam run adds _p and _e to both filenames."""
+    """Save each line as .json.gz or .json and its parameters as YAML, with beam suffixes for a pair."""
     import numpy as np
 
     filename = Path(filename)
-    if filename.parent != Path('.') or filename.suffix.lower() != '.json':
-        raise ValueError('OUTPUT_FILE must be a JSON filename, for example prepared_lattice.json')
+    extension = '.json.gz' if filename.name.endswith('.json.gz') else '.json'
+    if filename.parent != Path('.') or not filename.name.endswith(extension):
+        raise ValueError('OUTPUT_FILE must be a .json.gz or .json filename')
+    stem = filename.name.removesuffix(extension)
     parameter_stem = 'prepared_machine_parameters'
-    if filename.stem != 'prepared_lattice':
-        parameter_stem += '_' + filename.stem
+    if stem != 'prepared_lattice':
+        parameter_stem += '_' + stem
 
     paths = {}
     files = []
@@ -335,7 +338,7 @@ def save_prepared_lattices(filename, outputs):
             folder = PROJECT_ROOT / 'prepared_lattices' / record['model'] / record['mode']
             folder.mkdir(parents=True, exist_ok=True)
             suffix = f'_{beam}' if len(outputs) > 1 else ''
-            lattice = folder / filename.with_stem(filename.stem + suffix)
+            lattice = folder / f'{stem}{suffix}{extension}'
             parameters = folder / f'{parameter_stem}{suffix}.yaml'
             paths[beam] = lattice, parameters
 

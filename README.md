@@ -26,6 +26,6 @@ In cell 2, choose `MODE = 'z'` or `'t'` and `BEAM = 'p'`, `'e'` or `'both'`. The
 | Z | [Knobs](model_definitions/LCC_108.4.0/z/knobs/fccee_z_knobs.yaml) · [Errors](model_definitions/LCC_108.4.0/z/errors/fccee_z_errors.yaml) |
 | T | [Knobs](model_definitions/LCC_108.4.0/t/knobs/fccee_t_knobs.yaml) · [Errors](model_definitions/LCC_108.4.0/t/errors/fccee_t_errors.yaml) |
 
-With the defaults, the constructor writes a lattice JSON and a machine-parameter YAML per beam under `prepared_lattices/LCC_108.4.0/z/`. Set `OUTPUT_FILE = None` to work in memory.
+By default the constructor saves each beam as compressed Xsuite JSON (`.json.gz`) alongside its machine-parameter YAML under `prepared_lattices/LCC_108.4.0/z/`. Open the lattice directly with `xt.load(path)`. Set `OUTPUT_FILE = None` to work in memory.
 
 The [project guide](PROJECT_CONTEXT.md) describes the physics conventions, knob calibrations, error coverage and open questions. The [source record](PROJECT_HISTORY.md) identifies the inputs used for this implementation.

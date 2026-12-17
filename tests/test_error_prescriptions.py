@@ -157,7 +157,7 @@ def test_current_baseline_retains_initial_arc_octupole_errors_and_allows_later_s
     line = xt.load(model_input, with_progress=False)['z_p']
     line.append('oct_study', xt.Octupole(length=.4, k3=2., shift_x=3e-5))
     mapping = mapping_for(line, model_input)
-    assert mapping[None][0]['category'] == 'arc_octupole'
+    assert mapping['uncatalogued'][0]['category'] == 'arc_octupole'
     definitions = read_yaml(model_input.parent.parent / 'errors/fccee_z_errors.yaml')
     beam = read_yaml(model_input.parent.parent / 'circuits/fccee_z_magnet_bores.yaml')
     before = deepcopy(line.get('oct_study').to_dict())
@@ -174,7 +174,7 @@ def test_current_baseline_retains_initial_arc_octupole_errors_and_allows_later_s
     assert term['systematic'] == 0. and term['random_sigma'] == 2.
     strength_before_addition = float(line.get_table(attr=True)['k3l', 'oct_study'])
     assert strength_before_addition == pytest.approx(2. * .4 * (1 + 1e-4 * term['random']))
-    assert any(row['element_name'] == 'oct_study' for row in metadata['field_error_summary'])
+    assert any(row['element_name'] == 'oct_study' for row in error_installation.get_field_error_summary(line))
     assert 'on_error_arc_octupole_b4' in metadata['knobs']
     # A later study adds to the baseline using the clean nominal main strength.
     samples = error_installation.sample_field_errors(line, [dict(
@@ -423,14 +423,14 @@ def test_field_group_selections_and_harmonic_overrides(model_input, selection, e
         selection, error_category='relative', units='native',
         harmonics=dict(k2=dict(systematic=.01, random_sigma=0.),
                        k3s=dict(error_category='absolute', systematic=.003, random_sigma=0.)), name='extra'))
-    metadata = error_installation.install_errors(line, definitions, mapping)
+    error_installation.install_errors(line, definitions, mapping)
     line['on_error_field'] = 1.
     for name in ('qf2a.0', 'qd1a.0'):
         strength = float(line[name].main_strength)
         table = line.get_table(attr=True)
         assert table['k2l', name] == pytest.approx(.01 * strength if name in expected else 0.)
         assert table['k3sl', name] == pytest.approx(.003 if name in expected else 0.)
-    rows = [row for row in metadata['field_error_summary'] if row['name'] == 'extra']
+    rows = [row for row in error_installation.get_field_error_summary(line) if row['name'] == 'extra']
     assert len(rows) == 2 * len(expected)
 
 
@@ -530,7 +530,7 @@ def test_unlisted_zero_multipole_does_not_require_classification(
     definitions = read_yaml(model_input.parent.parent / 'errors' / 'original_errors.yaml')
     mapping = mapping_for(line, model_input)
     category = 'arc_octupole' if main_order is not None else None
-    assert mapping[None] == [dict(circuit=None, region=None, category=category, elements=['oct0l.0'])]
+    assert mapping['uncatalogued'] == [dict(circuit=None, region=None, category=category, elements=['oct0l.0'])]
     assert 'UNCATALOGUED_ELEMENTS' not in definitions
     metadata = error_installation.install_errors(line, definitions, mapping)
     if main_order is not None:
@@ -598,9 +598,9 @@ def test_optional_names_do_not_change_samples_or_strengths(model_input, magnets_
     for attr in ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad', 'rot_s_rad_no_frame', 'k0l', 'k1l', 'k2l', 'k3sl'):
         np.testing.assert_array_equal(original.get_table(attr=True)[attr], changed.get_table(attr=True)[attr])
     expected_label = None if labels == 'missing' else ('same label' if labels == 'repeated' else 'renamed extra')
-    assert all(row['name'] == expected_label for row in actual['misalignment_error_summary']
+    assert all(row['name'] == expected_label for row in error_installation.get_misalignment_error_summary(changed)
                if row['definition'] == len(modified['MAGNET_MISALIGNMENT_ERRORS']) - 1)
-    assert all(isinstance(row['definition'], int) for row in actual['field_error_summary'])
+    assert all(isinstance(row['definition'], int) for row in error_installation.get_field_error_summary(changed))
 
 
 @pytest.mark.parametrize('key', ['MAGNET_MISALIGNMENT_ERRORS', 'FIELD_ERRORS'])
@@ -645,7 +645,7 @@ def test_direct_selection_needs_no_catalogue_categories_or_lcc_markers(
         assert metadata['magnets']['target']['alignment'] == {}
     else:
         assert line['target'].shift_x != 0.
-        assert metadata['field_error_summary'] == []
+        assert error_installation.get_field_error_summary(line) == []
 
 
 def test_unselected_missing_category_does_not_block_named_field_errors(model_input, magnets_by_family):
@@ -685,10 +685,10 @@ def test_mapping_includes_zero_correctors_without_changing_default_samples(model
         line.env.new(name, xt.Multipole, knl=[0.])
         line.insert(name, at=0.)
     mapping = mapping_for(line, model_input)
-    unlisted = [name for row in mapping[None] for name in row['elements']]
+    unlisted = [name for row in mapping['uncatalogued'] for name in row['elements']]
     assert set(unlisted) == set(names)
     assert all(row['category'] is None and row['circuit'] is None and row['region'] is None
-               for row in mapping[None])
+               for row in mapping['uncatalogued'])
     current = error_installation.sample_errors(line, definitions, mapping)
     assert current == original
     assert all(name not in current['magnets'] for name in names)
@@ -728,19 +728,13 @@ def test_partial_element_overrides_preserve_other_parameters(
     if source == 'misalignment':
         delta = record['alignment']['shift_x']['random']
         record['alignment']['shift_x']['random'] *= 2
-        for row in expected['misalignment_error_summary']:
-            if row['element_name'] == target and row['axis'] == 'shift_x':
-                row['random'] *= 2
         assert second['qf2a.0'].shift_x - first['qf2a.0'].shift_x == pytest.approx(delta)
     elif source == 'field':
         term = record['field_errors']['b2'][0]
         delta = 1e-4 * term['random']
         term['random'] *= 2
         term['random_sigma'] *= 2
-        for row in expected['field_error_summary']:
-            if row['element_name'] == target and row['error_type'] == 'b2':
-                row['random'] *= 2
-                row['random_integrated'] *= 2
+        term['random_integrated'] *= 2
         assert second['qf2a.0'].knl_rel[1] - first['qf2a.0'].knl_rel[1] == pytest.approx(delta)
     elif source == 'magnetic_centre':
         delta = record['magnetic_centre']['shift_x']['random']
@@ -793,13 +787,7 @@ def test_touching_magnet_override_preserves_independent_draws(model_input, error
     expected_piece['alignment']['shift_x']['random'] *= 2
     expected_piece['field_errors']['b2'][0]['random'] *= 2
     expected_piece['field_errors']['b2'][0]['random_sigma'] *= 2
-    for row in expected['field_error_summary']:
-        if row['element_name'] == 'b.1' and row['error_type'] == 'b2':
-            row['random'] *= 2
-            row['random_integrated'] *= 2
-    for row in expected['misalignment_error_summary']:
-        if row['element_name'] == 'b.1' and row['axis'] == 'shift_x':
-            row['random'] *= 2
+    expected_piece['field_errors']['b2'][0]['random_integrated'] *= 2
     assert actual == expected
     assert actual['magnets']['b.0']['names'] == ['b.0']
     assert actual['magnets']['b.1']['names'] == ['b.1']
@@ -904,7 +892,7 @@ def test_sliced_input_uses_the_same_parent_errors_and_mapping(model_input):
     metadata = error_installation.install_errors(sliced, definitions, sliced_mapping)
     error_installation.install_errors(plain, definitions, plain_mapping)
     assert metadata['magnets']['qf2a.0']['names'] == ['qf2a.0']
-    assert all('..' not in row['element_name'] for row in metadata['field_error_summary'])
+    assert all('..' not in row['element_name'] for row in error_installation.get_field_error_summary(sliced))
     assert 'bpm_qf2a.0' in metadata['bpm_alignment_variables']
     for fraction in (0., .3, 1.):
         sliced['on_error_field'] = plain['on_error_field'] = fraction

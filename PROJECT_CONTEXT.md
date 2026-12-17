@@ -80,7 +80,7 @@ calibration calls are grouped together in a foldable block in cell 8.
 | 6 | Identify the lattice sections, group magnets by family, circuit, region and error category, and map each beam’s magnet bores. | `sections`, `magnets_by_family`, `magnet_bore_mapping`, `opposing_beam_sections`, `opposing_beam_magnets`, `opposing_beam_bores` |
 | 7 (optional) | Inspect each loaded line with radiation off. Matching can run without this cell. | `tw4d`, `opposing_beam_tw4d` |
 | 8 | Install or reuse ring, IP and optional `CUSTOM` knobs from the knob YAML. This cell can run independently of the error recipe. | `tune_knobs` and `chromaticity_knobs` for matching |
-| 9 | Install or reuse the static errors and optional tunnel survey. New error families start switched off. | `sampled_errors`, `field_error_summary`, and `line.metadata['tuning_errors']['survey']` when requested |
+| 9 | Install or reuse the static errors and optional tunnel survey. New error families start switched off. | `sampled_errors`, `line.metadata['tuning_errors']['magnets']` and the optional `survey` record |
 | 10 (optional) | Check the skew trim-coil calibration and connect the induced normal dipole (`b1`) and skew octupole (`a4`) fields to the sextupole coupling knobs. | `sextupole_trim_summary` |
 | 11 | Enable mean radiation, compensate the energy loss and calculate the 6D optics after tapering. | `tw6d`, `opposing_beam_tw6d` |
 | 12 | Calculate the initial beam parameters using the tagged operating point, nominal four-IP optics and lattice RF voltages. | `initial_machine_parameters`, including `rf_by_frequency` |
@@ -89,7 +89,7 @@ calibration calls are grouped together in a foldable block in cell 8.
 | 15 | With collisions enabled, install one zero-strength beam–beam lens at each IP in `BEAM_BEAM['ips']` from cell 2. | `beam_beam_elements` (list of installed names, empty with collisions off) |
 | 16 | Ramp toward full lens strength, updating the bunch sizes until the beta functions settle at all collision IPs. Refine the step if a trial fails. | `beta_history`, `ramp_result`, `machine_parameters`, `opposing_beam_final_parameters` |
 | 17 | Set the installed lens strengths to zero and calculate the final 6D optics, including radiation integrals. | `tw_final` |
-| 18 | Save each requested line as Xsuite JSON with its own machine parameters and run settings as YAML. Set `OUTPUT_FILE = None` to skip saving. | `saved_paths` by beam, `records`, `lattice_path`, `parameters_path` |
+| 18 | Save each requested line as compressed Xsuite JSON with its own machine parameters and run settings as YAML. Set `OUTPUT_FILE = None` to skip saving. | `saved_paths` by beam, `records`, `lattice_path`, `parameters_path` |
 
 **Restarting from a prepared lattice.** For a complete saved error realization, cell 9 reuses
 the recorded recipe source and seed. A different source or seed adds another contribution.
@@ -141,6 +141,10 @@ print(len(line.steering_correctors_x), len(line.steering_correctors_y))
 # Cell 9. A reused realization has no new sample.
 if sampled_errors is not None:
     errors.print_error_selection_counts(sampled_errors['selection_counts'])
+
+# Cell 9. Build either report on demand, including after reloading the line.
+field_error_summary = errors.get_field_error_summary(line)
+misalignment_error_summary = errors.get_misalignment_error_summary(line)
 
 # Cell 10. Sextupoles with induced b1 and a4 fields, by calibration family.
 errors.print_trim_selection_counts(error_definitions, sextupole_trim_summary)
@@ -249,8 +253,10 @@ record in `magnets_by_family[family]` has four keys.
 For individually powered magnets, check membership in `catalogue['individually_powered']`.
 For example, `ssxt.0.p` belongs to `catalogue['families']['SSXT']` and has `circuit=None`.
 
-A circuit spanning two catalogue regions produces two rows for that family. A lattice magnet absent from the
-catalogue appears under the family key `None`. An unidentified design multipole order gives `category=None`. Exact element selections allow studies of uncatalogued magnets.
+A circuit spanning two catalogue regions produces two rows for that family. Cell 6 stores each beam's
+mapping in `line.metadata['magnets_by_family']`. Magnets absent from the catalogue use the JSON key
+`'uncatalogued'` and remain outside catalogue family patterns. An unidentified design multipole order
+gives `category=None`. Exact element selections allow studies of uncatalogued magnets.
 
 The collision markers are `ipa`, `ipd`, `ipg` and `ipj`.
 In 108.4, straight-boundary markers carry a beam suffix such as `end_ds_start_straight_ipa.e`.
@@ -1964,14 +1970,14 @@ With collisions disabled, both beams keep their matched values and `beta_history
 `ramp_result` are both `None`. Cell 18 saves only the beams
 requested by `BEAM`, even when the ramp used both lines.
 
-Cell 18 writes `prepared_lattice.json` and `prepared_machine_parameters.yaml` under `prepared_lattices/<MODEL>/<MODE>/`.
-To keep a separate study in the same folder, set `OUTPUT_FILE = 'study.json'` in cell 2.
+Cell 18 writes `prepared_lattice.json.gz` and `prepared_machine_parameters.yaml` under `prepared_lattices/<MODEL>/<MODE>/`.
+To keep a separate study in the same folder, set `OUTPUT_FILE = 'study.json.gz'` in cell 2.
 Its parameters will be saved in `prepared_machine_parameters_study.yaml`.
-With `BEAM = 'both'`, the default outputs are `prepared_lattice_p.json`, `prepared_lattice_e.json`,
+With `BEAM = 'both'`, the default outputs are `prepared_lattice_p.json.gz`, `prepared_lattice_e.json.gz`,
 `prepared_machine_parameters_p.yaml` and `prepared_machine_parameters_e.yaml`.
 A custom filename uses the same beam suffixes. After the ramp, each YAML contains that beam's
 matched parameters and its own bunch sizes at the same retained collision strength.
-Set `OUTPUT_FILE = None` to skip saving.
+Use a `.json` filename for uncompressed output or set `OUTPUT_FILE = None` to skip saving.
 
 In the saved YAML, `input_files.machine_parameters_input` points to the operating-point YAML for
 the selected model and mode. `input_files.magnet_bores` is present when cell 5 loaded bore definitions.
@@ -1995,13 +2001,26 @@ From the repository root, a study can read the prepared line and its final machi
 from pathlib import Path
 import xtrack as xt
 import yaml
+from lattice_preparation import errors
 
 folder = Path('prepared_lattices/LCC_108.4.0/z')
-line = xt.load(folder / 'prepared_lattice_p.json')
+line = xt.load(folder / 'prepared_lattice_p.json.gz')
+magnets_by_family = line.metadata['magnets_by_family']
+field_errors = errors.get_field_error_summary(line)
+misalignments = errors.get_misalignment_error_summary(line)
 with (folder / 'prepared_machine_parameters_p.yaml').open() as source:
     run_parameters = yaml.safe_load(source)
 machine_parameters = run_parameters['beam_parameters']
 ```
+
+Each magnet's sampled field and alignment contributions are stored once under
+`line.metadata['tuning_errors']['magnets']`. Cell 9 assigns the result of `install_static_errors`
+to `sampled_errors` (`None` on reuse). When calling `install_magnet_field_errors` directly,
+request the report afterwards with `errors.get_field_error_summary(line)`.
+The field report gives the integrated strengths at installation, including the reference used then.
+The alignment report gives each contribution separately, including the sextupole residual relative
+to its quadrupole. Neither report changes the line or draws new errors. `nominal_fields` preserves
+the clean main field for later additions and `correction_knobs` describes the installed corrections.
 
 ## Correction and performance studies
 

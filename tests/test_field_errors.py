@@ -21,7 +21,8 @@ def quadrupole(k1=.2):
 
 
 def install_and_enable_fields(line, samples):
-    summary = errors.install_magnet_field_errors(line, samples)
+    errors.install_magnet_field_errors(line, samples)
+    summary = errors.get_field_error_summary(line)
     line['on_error_field'] = 1.
     return summary
 
@@ -50,7 +51,7 @@ def test_field_modes_and_components(harmonic, category, gain, fixed, random):
     column = 'k2sl' if skew else 'k2l'
     assert line.get_table(attr=True)[column, 'q'] == pytest.approx(gain * (fixed * 2e-4 + random * 1e-4))
     assert summary[0]['status'] == 'applied'
-    assert summary is line.metadata['tuning_errors']['field_error_summary']
+    assert 'field_error_summary' not in line.metadata['tuning_errors']
     line['on_error_field'] = 0.
     assert line.get_table(attr=True)[column, 'q'] == 0.
 
@@ -617,7 +618,8 @@ def test_live_and_absolute_main_errors_add_independently(
     if relative_input == 'gradient_with_B_ref':
         rules[0]['B_ref'] = 2.  # Direct k inputs use the main strength, not B_ref.
     samples = sample_rules(line, list(reversed(rules)) if reverse else rules, api)
-    summary = errors.install_magnet_field_errors(line, samples)
+    errors.install_magnet_field_errors(line, samples)
+    summary = errors.get_field_error_summary(line)
     assert sum(row['systematic_integrated'] for row in summary) == pytest.approx(.05)
     column = 'k1sl' if skew else 'k1l'
     for family_scale in (0., .5, 1.):
@@ -713,7 +715,8 @@ def test_absolute_errors_need_no_main_order_for_a_mixed_multipole(api, external,
         rule['B_ref'] = 2.
     samples = sample_rules(line, [rule], api)
     assert samples['groups'][0]['order'] is None
-    summary = errors.install_magnet_field_errors(line, samples)
+    errors.install_magnet_field_errors(line, samples)
+    summary = errors.get_field_error_summary(line)
     line['on_error_field'] = 1.
     assert summary[0]['status'] == 'applied' and summary[0]['main_order'] is None
     assert line['m'].knl[2] == pytest.approx(.4 if external else .001)
@@ -773,7 +776,8 @@ def test_gradient_B_ref_in_defaults_or_overrides_keeps_the_lattice_reference(
     else:
         definitions['ELEMENT_ERROR_OVERRIDES'] = {'m': {'field': {harmonic: [{'B_ref': 2.}, {}]}}}
     samples = errors.sample_errors(line, definitions, {})
-    summary = errors.install_magnet_field_errors(line, samples)
+    errors.install_magnet_field_errors(line, samples)
+    summary = errors.get_field_error_summary(line)
     line['on_error_field'] = 1.
     assert summary[0]['reference'] == reference
     assert summary[1]['reference'] == 'absolute'
@@ -802,7 +806,8 @@ def test_absolute_main_error_does_not_scale_existing_relative_fields(api, skew, 
     rule = dict(elements='m', error_type='k1s' if skew else 'k1',
                 error_category='absolute', integrated=True, systematic=.02)
     samples = sample_rules(line, [rule], api)
-    summary = errors.install_magnet_field_errors(line, samples)
+    errors.install_magnet_field_errors(line, samples)
+    summary = errors.get_field_error_summary(line)
     column = 'k1sl' if skew else 'k1l'
     assert summary[0]['systematic_integrated'] == .02
     for family_scale in (0., .5, 1.):
@@ -1014,7 +1019,8 @@ def test_absolute_and_relative_rules_use_one_model_main_definition(
                   systematic=.01)]
     samples = sample_rules(line, list(reversed(rules)) if reverse else rules, api)
     assert samples['magnets']['m']['main_order'] == 1
-    summary = errors.install_magnet_field_errors(line, samples)
+    errors.install_magnet_field_errors(line, samples)
+    summary = errors.get_field_error_summary(line)
     line['on_error_field'] = 1.
     assert all(row['main_order'] == 1 for row in summary)
     assert all(row['main_harmonic'] == ('a2' if skew else 'b2') for row in summary)
@@ -1058,7 +1064,8 @@ def test_inferred_original_order_survives_added_fields_and_json_reload(
     np.testing.assert_equal(line.to_dict(), before)
     record = samples['magnets']['m']
     assert record['main_order'] == main_order and record['main_is_skew'] == skew
-    summary = errors.install_magnet_field_errors(line, samples)
+    errors.install_magnet_field_errors(line, samples)
+    summary = errors.get_field_error_summary(line)
     line['on_error_field'] = 1.
     expected_harmonic = ('a' if skew else 'b') + str(main_order + 1)
     assert all(row['main_order'] == main_order and row['main_harmonic'] == expected_harmonic
@@ -1114,7 +1121,7 @@ def test_summary_uses_xsuite_main_order_and_a_separate_harmonic_label(order, ske
     samples = errors.sample_field_errors(line, [dict(elements='m', error_type='k5', error_category='absolute',
                                                      integrated=True, systematic=.001)])
     install_and_enable_fields(line, samples)
-    row = line.metadata['tuning_errors']['field_error_summary'][0]
+    row = errors.get_field_error_summary(line)[0]
     assert row['main_order'] == order
     assert row['main_harmonic'] == ('a' if skew else 'b') + str(order + 1)
 
@@ -1321,7 +1328,7 @@ def test_unknown_zero_multipole_accepts_explicit_absolute_errors_and_alignment()
     metadata = errors.install_errors(line, definitions, {})
     line['on_error_field'] = line['on_error_alignment'] = 1.
     assert metadata['magnets']['idle']['category'] == 'selected'
-    assert metadata['field_error_summary'][0]['main_order'] is None
+    assert errors.get_field_error_summary(line)[0]['main_order'] is None
     assert line['idle'].knl[2] == .003 and line['idle'].shift_x == 1e-4
     line['on_error_field'] = line['on_error_alignment'] = 0.
     assert line['idle'].knl[2] == line['idle'].shift_x == 0.

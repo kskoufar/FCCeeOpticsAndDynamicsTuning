@@ -50,14 +50,14 @@ def test_later_relative_errors_use_the_clean_main_after_reload(kind, order, skew
     first = add_fields(line, [field_rule(order, skew, .01, 'absolute')], api, seed=11)
     original_samples = deepcopy(first)
     line['on_error_field'] = 1.
-    original_summary = deepcopy(line.metadata['tuning_errors']['field_error_summary'])
+    original_summary = errors.get_field_error_summary(line)
     assert line.get_table(attr=True)[column, 'm'] == pytest.approx(.31)
     line['on_error_field'] = .4
     add_fields(line, [field_rule(order, skew, .1)], api, seed=22)
     assert line['on_error_field'] == .4
     assert line.get_table(attr=True)[column, 'm'] == pytest.approx(.316)
     assert first == original_samples
-    assert line.metadata['tuning_errors']['field_error_summary'][:1] == original_summary
+    assert errors.get_field_error_summary(line)[:1] == original_summary
     path = tmp_path / 'two_installations.json'
     line.to_json(path)
     line = xt.load(path, with_progress=False)
@@ -199,6 +199,26 @@ def test_standalone_installers_share_one_sample_record_per_recipe():
         assert metadata['magnets']['q']['alignment']['shift_x']['systematic'] == pytest.approx(batch * 20e-6)
 
 
+def test_repeated_alignment_reports_preserve_each_draw_and_its_origin(tmp_path):
+    line = xt.Line(elements={'q': xt.Quadrupole(length=1., k1=.3)})
+    recipe = mechanical_recipe(MAGNET_MISALIGNMENT_ERRORS=[
+        dict(name=name, elements=['q'], axes=dict(shift_x=dict(random_sigma=20e-6)))
+        for name in ('assembly', 'survey')])
+    errors.install_errors(line, recipe, {}, seed=11)
+    original = errors.get_misalignment_error_summary(line)
+    assert [row['name'] for row in original] == ['assembly', 'survey']
+    path = tmp_path / 'line.json.gz'
+    line.to_json(path)
+    line = xt.load(path)
+    errors.install_errors(line, recipe, {}, seed=22)
+    rows = errors.get_misalignment_error_summary(line)
+    assert rows[:2] == original
+    assert [row['seed'] for row in rows[2:]] == [22, 22]
+    assert len({row['random'] for row in rows}) == 4
+    line['on_error_alignment'] = 1.
+    assert line['q'].shift_x == pytest.approx(sum(row['random'] for row in rows))
+
+
 @pytest.mark.parametrize('cut', [0., -1., float('nan')])
 def test_invalid_recipe_truncation_stops_before_drawing(cut, monkeypatch):
     line = xt.Line(elements={'q': xt.Quadrupole(length=1., k1=.3)})
@@ -286,7 +306,7 @@ def test_zero_or_omitted_alignment_width_keeps_the_fixed_shift(width):
     recipe = mechanical_recipe(MAGNET_MISALIGNMENT_ERRORS=[dict(elements=['q'], axes=axes)])
     sample = errors.sample_errors(line, recipe, {}, seed=12345)['magnets']['q']['alignment']
     assert sample['shift_x']['systematic'] == 0. and sample['shift_x']['random'] != 0.
-    assert sample['shift_y'] == dict(systematic=-20e-6, random=0.)
+    assert sample['shift_y'] == dict(systematic=-20e-6, random=0., definition=0, name=None)
 
 
 @pytest.mark.parametrize('units, shift_factor, roll_factor', [
@@ -437,8 +457,10 @@ def test_missing_nominal_reference_in_an_old_file_preserves_existing_records():
 def test_later_model_information_uses_original_components_not_added_errors(mixed):
     line = xt.Line(elements={'m': xt.Multipole(knl=[.01, .3] if mixed else [0., 0.])})
     add_fields(line, [field_rule(1, True, .01, 'absolute')])
+    first = errors.get_field_error_summary(line)
     line.metadata['magnet_definitions'] = {'m': dict(main_order=1)}
     add_fields(line, [field_rule(1, False, .1)])
+    assert errors.get_field_error_summary(line)[:1] == first
     line['on_error_field'] = 1.
     field = main_field(line, 'm', require_order=True)
     assert not field['is_skew']
@@ -459,7 +481,7 @@ def test_later_category_selection_preserves_the_earlier_control_scope():
     assert line['m'].shift_x == pytest.approx(.00012)
     line['on_error_selected_shift_x'] = 0.
     assert line['m'].shift_x == pytest.approx(.00002)
-    assert line.metadata['tuning_errors']['misalignment_error_summary'][-1]['category'] == 'arc_quadrupole'
+    assert errors.get_misalignment_error_summary(line)[-1]['category'] == 'arc_quadrupole'
 
 
 def test_adding_misalignment_preserves_a_partial_field_setting():
@@ -540,11 +562,12 @@ def test_extra_misalignment_is_another_main_list_entry(model_input, magnets_by_f
     sampled = errors.sample_errors(line, definitions, magnets_by_family)
     assert sampled == errors.sample_errors(line, definitions, magnets_by_family)
     assert 'additional_misalignments' not in sampled
-    metadata = errors.install_errors(line, definitions, magnets_by_family)
+    errors.install_errors(line, definitions, magnets_by_family)
+    misalignments = errors.get_misalignment_error_summary(line)
     line['on_error_alignment'] = 1.
     line['on_error_girder'] = line['on_error_field'] = 0.
     for axis in ('shift_x', 'shift_y'):
-        rows = [row for row in metadata['misalignment_error_summary']
+        rows = [row for row in misalignments
                 if row['element_name'] == 'qf2a.0' and row['axis'] == axis]
         assert len(rows) == 2
         assert getattr(line['qf2a.0'], axis) == pytest.approx(
@@ -572,13 +595,15 @@ def test_overlapping_list_entries_add_with_independent_draws(model_input, error_
             name='same label', families=['QF2A'], error_category='absolute',
             units='native', integrated=True,
             harmonics=dict(k2=dict(systematic=index * .001, random_sigma=index * .002))))
-    metadata = errors.install_errors(line, definitions, mapping)
+    errors.install_errors(line, definitions, mapping)
+    misalignments = errors.get_misalignment_error_summary(line)
+    fields = errors.get_field_error_summary(line)
     line['on_error_alignment'] = 1.
     random_values = {}
     for name in ('qf2a.0', 'qd1a.0'):
-        alignment_rows = [row for row in metadata['misalignment_error_summary']
+        alignment_rows = [row for row in misalignments
                           if row['element_name'] == name and row['axis'] == 'shift_x']
-        field_rows = [row for row in metadata['field_error_summary']
+        field_rows = [row for row in fields
                       if row['element_name'] == name and row['error_type'] == 'k2']
         assert len(alignment_rows) == 3 and len(field_rows) == 2
         assert len({row['definition'] for row in field_rows}) == 2

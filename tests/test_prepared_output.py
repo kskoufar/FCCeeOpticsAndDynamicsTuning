@@ -10,6 +10,7 @@ import xtrack as xt
 import yaml
 
 from constructor_cells import run_cells, run_loading_cells, settings_namespace
+import errors
 import lattice_io
 
 
@@ -121,6 +122,34 @@ def test_save_disabled():
     run_cells({'OUTPUT_FILE': None}, 18)
 
 
+def test_saved_line_rebuilds_both_reports_from_the_magnets(model_input, tmp_path, monkeypatch):
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    ns = run_loading_cells(LOCAL_MODEL=model_input)
+    run_cells(ns, 4, 'local circuits', 6, 8, 9)
+    line = ns['line']
+    fields = errors.get_field_error_summary(line)
+    shifts = errors.get_misalignment_error_summary(line)
+    assert fields and shifts
+    assert 'field_error_summary' not in ns
+
+    filename = 'study.v2.json.gz'
+    info = dict(model=ns['MODEL'], mode=ns['MODE'])
+    lattice, params = lattice_io.save_prepared_lattice(line, filename, info)
+    assert lattice.name == filename
+    assert params.name == 'prepared_machine_parameters_study.v2.yaml'
+    with lattice.open('rb') as source:
+        assert source.read(2) == b'\x1f\x8b'
+    restored = xt.load(lattice)
+    assert restored.metadata['magnets_by_family'] == ns['magnets_by_family']
+    assert restored.metadata['nominal_fields'] == line.metadata['nominal_fields']
+    assert restored.metadata['correction_knobs'] == line.metadata['correction_knobs']
+    restored['kqf2'] *= 1.1
+    assert errors.get_field_error_summary(restored) == fields
+    assert errors.get_misalignment_error_summary(restored) == shifts
+    assert 'field_error_summary' not in restored.metadata['tuning_errors']
+    assert 'misalignment_error_summary' not in restored.metadata['tuning_errors']
+
+
 @pytest.mark.parametrize('collisions', [False, True])
 @pytest.mark.parametrize('separate_files', [False, True])
 def test_save_both_beams_with_their_own_parameters(tmp_path, monkeypatch, collisions, separate_files):
@@ -157,7 +186,7 @@ def test_save_both_beams_with_their_own_parameters(tmp_path, monkeypatch, collis
             ('p', 'e', 1, 'positron.json', 'electron.json', .012 if collisions else .01),
             ('e', 'p', -1, 'electron.json', 'positron.json', .023 if collisions else .02)]:
         lattice, parameters = ns['saved_paths'][beam]
-        assert lattice.name == f'prepared_lattice_{beam}.json'
+        assert lattice.name == f'prepared_lattice_{beam}.json.gz'
         assert parameters.name == f'prepared_machine_parameters_{beam}.yaml'
         assert xt.load(lattice).particle_ref.q0 == charge
         info = lattice_io.read_yaml(parameters)

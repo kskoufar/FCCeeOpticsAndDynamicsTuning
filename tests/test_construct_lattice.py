@@ -1031,7 +1031,7 @@ def test_constructor_keeps_an_unclassified_zero_multipole_without_extra_files(mo
     path = model_input.parent / 'with_zero_multipole.json'
     prepared_input.to_json(path)
     namespace = run_preparation_cells(LOCAL_MODEL=str(path))
-    assert namespace['magnets_by_family'][None] == [dict(circuit=None, region=None,
+    assert namespace['magnets_by_family']['uncatalogued'] == [dict(circuit=None, region=None,
                                                      category=None, elements=['idle'])]
     assert 'idle' not in namespace['sampled_errors']['magnets']
     assert 'magnet_definitions' not in namespace['line'].metadata

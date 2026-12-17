@@ -152,7 +152,9 @@ def test_constructor_beam_cells_use_selected_rf_and_four_ip_means_without_changi
         line['rf_second_cavity'].frequency = np.nextafter(frequency, np.inf)
     line['on_error_field'] = 0.
     line.configure_radiation(model='mean')
-    before = line.to_dict()
+    expected = line.to_dict()
+    # Cell 6 saves the family mapping. This test ring has no magnets.
+    expected['metadata']['magnets_by_family'] = {}
 
     namespace = run_beam_cells(line, twiss, MODEL=MODEL, BEAM_BEAM=dict(BEAM_BEAM, ips=twiss.ip_names),
                                catalogue=dict(families={}, circuits={}, regions={}))
@@ -188,7 +190,7 @@ def test_constructor_beam_cells_use_selected_rf_and_four_ip_means_without_changi
     assert namespace['machine_parameters']['betastar_y'] == pytest.approx(.0035)
     assert namespace['matched_beam_parameters']['beta_star_ips'] == twiss.ip_names
     assert np.isfinite(reference['bunch_length']) and reference['bunch_length'] > 0
-    np.testing.assert_equal(line.to_dict(), before)
+    np.testing.assert_equal(line.to_dict(), expected)
     assert line._radiation_model == 'mean'
     output = capsys.readouterr().out
     assert 'Initial machine parameters' in output

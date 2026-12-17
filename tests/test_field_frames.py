@@ -49,8 +49,9 @@ def test_samples_retain_source_values_rng_and_full_signs(
     samples = errors.sample_errors(line, definitions, membership(order),
                                    magnet_bore_mapping=bore_map(aperture, direction))
     np.testing.assert_equal(line.to_dict(), before)
-    summary = errors.install_errors(line, definitions, membership(order),
-                                    magnet_bore_mapping=bore_map(aperture, direction))['field_error_summary']
+    errors.install_errors(line, definitions, membership(order),
+                          magnet_bore_mapping=bore_map(aperture, direction))
+    summary = errors.get_field_error_summary(line)
     line['on_error_field'] = 1.
     for row in summary:
         harmonic = row['error_type']
@@ -87,7 +88,10 @@ def test_samples_retain_source_values_rng_and_full_signs(
     path = tmp_path / 'signed.json'
     line.to_json(path)
     loaded = xt.load(path, with_progress=False)
-    assert loaded.metadata['tuning_errors']['field_error_summary'] == summary
+    expected = errors.get_field_error_summary(line)
+    restored = errors.get_field_error_summary(loaded)
+    assert len(restored) == 2 * len(summary)
+    assert sorted(restored, key=lambda row: row['error_type']) == sorted(expected, key=lambda row: row['error_type'])
     assert loaded.metadata['tuning_errors']['magnets']['m']['field_errors'] == (
         line.metadata['tuning_errors']['magnets']['m']['field_errors'])
 

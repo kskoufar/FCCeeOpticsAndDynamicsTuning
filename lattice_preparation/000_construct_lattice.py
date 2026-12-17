@@ -29,7 +29,7 @@ MODE = 'z'  # 'z' or 't'
 BEAM = 'both'  # 'p' for clockwise positrons, 'e' for anticlockwise electrons, or 'both'.
 LOCAL_MODEL = None  # None uses the ACC-model tag. A local checkout or saved JSON also works.
 # Separate beam files: LOCAL_MODEL = {'p': 'positron.json', 'e': 'electron.json'}.
-OUTPUT_FILE = 'prepared_lattice.json'  # None skips saving
+OUTPUT_FILE = 'prepared_lattice.json.gz'  # .json also works. None skips saving.
 
 # Errors
 ERROR_SEED = 12345
@@ -119,6 +119,7 @@ magnet_bore_definitions = inputs.read_yaml('magnet_bores', magnet_bores_path, op
 
 sections = circuits.build_sections(line)
 magnets_by_family = circuits.group_magnets_by_family(line, catalogue, sections)
+line.metadata['magnets_by_family'] = magnets_by_family
 magnet_bore_mapping = circuits.build_magnet_bore_mapping(
     line, line_name, magnet_bore_definitions, mode=MODE, beam=beam)
 
@@ -129,6 +130,7 @@ if opposing_beam_line is not None:
         raise ValueError('The two lines must contain the same collision IPs')
     opposing_beam_magnets = circuits.group_magnets_by_family(
         opposing_beam_line, opposing_beam_catalogue, opposing_beam_sections)
+    opposing_beam_line.metadata['magnets_by_family'] = opposing_beam_magnets
     opposing_beam_bores = circuits.build_magnet_bore_mapping(
         opposing_beam_line, opposing_beam_line_name, magnet_bore_definitions,
         mode=MODE, beam=opposing_beam)
@@ -190,7 +192,7 @@ if opposing_beam_line is not None:
 error_definitions = inputs.read_yaml('errors', errors_path)
 
 # Reuse a complete saved realization. The underlying installers can also add new contributions.
-sampled_errors, field_error_summary = errors.install_static_errors(
+sampled_errors = errors.install_static_errors(
     line, error_definitions, magnets_by_family, magnet_bore_mapping,
     errors_path=errors_path, seed=ERROR_SEED, survey_seed=SURVEY_SEED)
 if opposing_beam_line is not None:
