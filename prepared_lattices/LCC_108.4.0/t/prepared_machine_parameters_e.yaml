@@ -1,0 +1,135 @@
+model: LCC_108.4.0
+mode: t
+line_name: t_e
+input_files:
+  lattice: model_definitions/LCC_108.4.0/fccee.json
+  strengths: model_definitions/LCC_108.4.0/t/optics_t.json
+  circuits: model_definitions/LCC_108.4.0/t/circuits/fccee_t_circuits_beam_2.yaml
+  magnet_bores: model_definitions/LCC_108.4.0/t/circuits/fccee_t_magnet_bores.yaml
+  knobs: model_definitions/LCC_108.4.0/t/knobs/fccee_t_knobs.yaml
+  errors: model_definitions/LCC_108.4.0/t/errors/fccee_t_errors.yaml
+  machine_parameters_input: model_definitions/LCC_108.4.0/t/machine_parameters/fccee_t_machine_parameters_input.yaml
+error_seed: 12345
+rf:
+  cavities: &id001
+  - rf600_multi.0_high_energy.e
+  - rf600_multi.1_high_energy.e
+  frequency_Hz: 600000000.0
+  voltage_V: 9884109466.128305
+beam_beam:
+  collisions: true
+  ramp_strength: 1.0
+  opposing_beam: t_p
+  saved_lens_strengths:
+    beambeam_ipa: 0.0
+    beambeam_ipj: 0.0
+    beambeam_ipg: 0.0
+    beambeam_ipd: 0.0
+beam_parameters:
+  beam_parameter_source: LCC_108.4.0
+  beta_star_ips:
+  - ipa
+  energy: 182500000000.0
+  particle_mass: 510998.95069
+  particle_charge: -1.0
+  gamma_relativistic: 357143.5905173013
+  beta_relativistic: 0.99999999999608
+  circumference: 90640.1999999839
+  momentum_compaction: 9.705362933403819e-06
+  energy_loss_per_turn: 9103680887.473429
+  emittance_x: 2.255817954020334e-09
+  emittance_y: 2.255817954020334e-12
+  normalized_emittance_x: 0.0008056509236490563
+  normalized_emittance_y: 8.056509236490564e-07
+  bunch_population: 216928588658.87473
+  bunches_per_beam: 43.0
+  energy_spread_BS: 0.002521619590130215
+  bunch_length_BS: 0.004550219709918773
+  energy_spread_SR: 0.0015616424448180771
+  bunch_length_SR: 0.002843950776036289
+  rf_cavities: *id001
+  rf_by_frequency: &id002
+    0.0:
+      names:
+      - rf600_single.0_high_energy.e
+      - rf600_single.1_high_energy.e
+      voltage: 0.0
+      selected: false
+    600112792.9938391:
+      names:
+      - rf600_multi.0_high_energy.e
+      - rf600_multi.1_high_energy.e
+      voltage: 9884109466.128305
+      selected: true
+  rf_voltage: 9884109466.128305
+  rf_frequency: 600000000.0
+  rf_harmonic: 181440
+  qs: 0.07765500065108838
+  qs_generator: 0.07687974704207075
+  betastar_x: 0.5475698209021088
+  betastar_y: 0.0012996859454034934
+  beambeam_tuneshift_x: 0.025552807741486223
+  beambeam_tuneshift_y: 0.08499270078707134
+  beamstrahlung_model: nohg_nocw
+  beamstrahlung_factor: 1.18
+  momentum_acceptance: 0.02027632325806026
+  sr_power_per_beam: 45000000.0
+  generator_damping_time: 20.046836247425823
+  longitudinal_damping_time: 20.059719615422573
+  i4i2: -4.42555718259889e-05
+  qx: 338.17082294367106
+  qy: 147.24170000248554
+  dqx: 2.5800010926291344
+  dqy: 6.930000003636015
+  energy_spread: 0.002521619590130215
+  bunch_length: 0.004550219709918773
+matched_beam_parameters:
+  beam_parameter_source: LCC_108.4.0
+  beta_star_ips:
+  - ipa
+  - ipd
+  - ipg
+  - ipj
+  energy: 182500000000.0
+  particle_mass: 510998.95069
+  particle_charge: -1.0
+  gamma_relativistic: 357143.5905173013
+  beta_relativistic: 0.99999999999608
+  circumference: 90640.1999999839
+  momentum_compaction: 9.705362933403819e-06
+  energy_loss_per_turn: 9103680887.473429
+  emittance_x: 2.255817954020334e-09
+  emittance_y: 2.255817954020334e-12
+  normalized_emittance_x: 0.0008056509236490563
+  normalized_emittance_y: 8.056509236490564e-07
+  bunch_population: 216928588658.87473
+  bunches_per_beam: 43.0
+  energy_spread_BS: 0.0023130017329518935
+  bunch_length_BS: 0.0042122722107288315
+  energy_spread_SR: 0.0015616424448180771
+  bunch_length_SR: 0.002843950776036289
+  rf_cavities: *id001
+  rf_by_frequency: *id002
+  rf_voltage: 9884109466.128305
+  rf_frequency: 600000000.0
+  rf_harmonic: 181440
+  qs: 0.07765500065108838
+  qs_generator: 0.07687974704207075
+  betastar_x: 0.900769469239964
+  betastar_y: 0.001612156577462391
+  beambeam_tuneshift_x: 0.040728360932284685
+  beambeam_tuneshift_y: 0.09382231601802629
+  beamstrahlung_model: nohg_nocw
+  beamstrahlung_factor: 1.18
+  momentum_acceptance: 0.02027632325806026
+  sr_power_per_beam: 45000000.0
+  luminosity: 1.1377977918758393e+34
+  generator_damping_time: 20.046836247425823
+  longitudinal_damping_time: 20.059719615422573
+  i4i2: -4.42555718259889e-05
+  qx: 338.17082294367106
+  qy: 147.24170000248554
+  dqx: 2.5800010926291344
+  dqy: 6.930000003636015
+  energy_spread: 0.0023130017329518935
+  bunch_length: 0.0042122722107288315

@@ -3,7 +3,7 @@
 ## Scope and current state
 
 This project prepares an Xsuite lattice once so collider and booster studies can use the same machine,
-controls and error definitions. **On the 108.4 branch, run the numbered constructor cells** to load either beam and its
+controls and error definitions. **Run the numbered constructor cells** to load either beam and its
 circuit catalogue at Z or T, group the magnets, report the nominal optics at the four collision
 points and install the tune, first-order and second-order chromaticity, orbit, local quadrupole
 and coupling trims, plus local vertical-dispersion and slope knobs at each collision IP.
@@ -1958,6 +1958,11 @@ and energy spreads kept their cell 16 values. The collision-on IP betas remain a
 `beta_history` at the retained strength.
 
 ### Save and reload
+
+The `development` branch includes the prepared [Z](prepared_lattices/LCC_108.4.0/z/) and
+[T](prepared_lattices/LCC_108.4.0/t/) lines for both beams and their machine-parameter YAMLs.
+The reload example below works directly after cloning this branch. A default two-beam run
+overwrites the local reference files for the selected mode.
 
 Cell 3 starts a fresh `lattice_io.LatticeInputs` record for the loaded model and strengths.
 Cell 4 sets the default paths. Cells 5, 8 and 9 record the YAML files as they read them.

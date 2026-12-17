@@ -1,0 +1,127 @@
+model: LCC_108.4.0
+mode: z
+line_name: z_e
+input_files:
+  lattice: model_definitions/LCC_108.4.0/fccee.json
+  strengths: model_definitions/LCC_108.4.0/z/optics_z.json
+  circuits: model_definitions/LCC_108.4.0/z/circuits/fccee_z_circuits_beam_2.yaml
+  magnet_bores: model_definitions/LCC_108.4.0/z/circuits/fccee_z_magnet_bores.yaml
+  knobs: model_definitions/LCC_108.4.0/z/knobs/fccee_z_knobs.yaml
+  errors: model_definitions/LCC_108.4.0/z/errors/fccee_z_errors.yaml
+  machine_parameters_input: model_definitions/LCC_108.4.0/z/machine_parameters/fccee_z_machine_parameters_input.yaml
+error_seed: 12345
+rf:
+  cavities: &id001
+  - rf600.e
+  frequency_Hz: 600000000.0
+  voltage_V: 150000000.0
+beam_beam:
+  collisions: true
+  ramp_strength: 1.0
+  opposing_beam: z_p
+  saved_lens_strengths:
+    beambeam_ipa: 0.0
+    beambeam_ipj: 0.0
+    beambeam_ipg: 0.0
+    beambeam_ipd: 0.0
+beam_parameters:
+  beam_parameter_source: LCC_108.4.0
+  beta_star_ips:
+  - ipa
+  energy: 45600000000.0
+  particle_mass: 510998.95069
+  particle_charge: -1.0
+  gamma_relativistic: 89236.97384980241
+  beta_relativistic: 0.9999999999372114
+  circumference: 90640.19986589006
+  momentum_compaction: 3.930834679782913e-05
+  energy_loss_per_turn: 35462368.27520405
+  emittance_x: 1.1633047417396348e-09
+  emittance_y: 1.849638144513343e-12
+  normalized_emittance_x: 0.00010380979481145287
+  normalized_emittance_y: 1.650561107231706e-07
+  bunch_population: 213804338345.524
+  bunches_per_beam: 11200.0
+  energy_spread_BS: 0.0018740473459548685
+  bunch_length_BS: 0.0175730610608678
+  energy_spread_SR: 0.0003901966875819415
+  bunch_length_SR: 0.0036737695879546233
+  rf_cavities: *id001
+  rf_by_frequency: &id002
+    600112793.8816466:
+      names:
+      - rf600.e
+      voltage: 150000000.0
+      selected: true
+  rf_voltage: 150000000.0
+  rf_frequency: 600000000.0
+  rf_harmonic: 181440
+  qs: 0.060598768126531866
+  qs_generator: 0.060227667108913
+  betastar_x: 0.0863272462859654
+  betastar_y: 0.0005253436392504706
+  beambeam_tuneshift_x: 0.0014292145845602397
+  beambeam_tuneshift_y: 0.07133930407783151
+  beamstrahlung_model: nohg_nocw
+  beamstrahlung_factor: 1.2
+  momentum_acceptance: 0.013884881133891025
+  sr_power_per_beam: 45000000.0
+  generator_damping_time: 1285.870127063239
+  longitudinal_damping_time: 1285.8273757739519
+  i4i2: 5.275888244770665e-05
+  qx: 170.13328169244826
+  qy: 138.20010000002821
+  dqx: 4.059996624752402
+  dqy: 5.089999999818121
+  energy_spread: 0.0018740473459548685
+  bunch_length: 0.0175730610608678
+matched_beam_parameters:
+  beam_parameter_source: LCC_108.4.0
+  beta_star_ips:
+  - ipa
+  - ipd
+  - ipg
+  - ipj
+  energy: 45600000000.0
+  particle_mass: 510998.95069
+  particle_charge: -1.0
+  gamma_relativistic: 89236.97384980241
+  beta_relativistic: 0.9999999999372114
+  circumference: 90640.19986589006
+  momentum_compaction: 3.930834679782913e-05
+  energy_loss_per_turn: 35462368.27520405
+  emittance_x: 1.1633047417396348e-09
+  emittance_y: 1.849638144513343e-12
+  normalized_emittance_x: 0.00010380979481145287
+  normalized_emittance_y: 1.650561107231706e-07
+  bunch_population: 213804338345.524
+  bunches_per_beam: 11200.0
+  energy_spread_BS: 0.0018238802931385561
+  bunch_length_BS: 0.017172149754846596
+  energy_spread_SR: 0.0003901966875819415
+  bunch_length_SR: 0.0036737695879546233
+  rf_cavities: *id001
+  rf_by_frequency: *id002
+  rf_voltage: 150000000.0
+  rf_frequency: 600000000.0
+  rf_harmonic: 181440
+  qs: 0.060598768126531866
+  qs_generator: 0.060227667108913
+  betastar_x: 0.09007928842243171
+  betastar_y: 0.0008002681869161666
+  beambeam_tuneshift_x: 0.001456351731138888
+  beambeam_tuneshift_y: 0.08669755611284982
+  beamstrahlung_model: nohg_nocw
+  beamstrahlung_factor: 1.2
+  momentum_acceptance: 0.013884881133891025
+  sr_power_per_beam: 45000000.0
+  luminosity: 1.3585909699392246e+36
+  generator_damping_time: 1285.870127063239
+  longitudinal_damping_time: 1285.8273757739519
+  i4i2: 5.275888244770665e-05
+  qx: 170.13328169244826
+  qy: 138.20010000002821
+  dqx: 4.059996624752402
+  dqy: 5.089999999818121
+  energy_spread: 0.0018238802931385561
+  bunch_length: 0.017172149754846596
