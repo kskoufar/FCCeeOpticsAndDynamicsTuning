@@ -36,7 +36,7 @@ def correction(monkeypatch):
     state.line = xt.Line(elements=[xt.Drift(length=1)])
     state.line.vars.update(
         dict(orbit=2., quad=3., skew=4., tune=12., on_error_bpm=.2, on_error_field=.1,
-             on_error_alignment=0., on_nonlinear=.2)
+             on_error_alignment=0.)
     )
     state.line.vars['bpm_offset'] = 0.001 * state.line.ref['on_error_bpm']
     state.line.metadata['tuning_errors'] = dict(seed=42)
@@ -47,8 +47,9 @@ def correction(monkeypatch):
         ['tune'],
     )
     state.correction_knobs = ['orbit', 'quad', 'skew', 'tune']
+    state.error_fraction = .2
     state.error_strengths = dict(on_error_bpm=1., on_error_field=.5, on_error_alignment=0.)
-    state.control_names = state.correction_knobs + list(state.error_strengths) + ['on_nonlinear']
+    state.control_names = state.correction_knobs + list(state.error_strengths)
     state.nominal_knob_values = dict(orbit=0.0, quad=0.0, skew=0.0, tune=10.0)
     state.intermediate_max_iterations = 5
     state.final_max_iterations = 40
@@ -214,6 +215,7 @@ def test_refine_failure_restores_accepted_state(correction, monkeypatch):
     assert not correction.refine_correction()
     assert correction.snapshot().knob_values == before.knob_values
     assert correction.last_accepted_twiss is before.last_accepted_twiss
+    assert correction.error_fraction == before.error_fraction
     assert correction.optimizers.optics.dx_err_ip_tol == correction.optimizers.optics.settings.horizontal_dispersion_ip_tol
     assert correction.correction_failed
     assert correction.failure_reason == 'Refinement failed: Iteration budget exhausted'
@@ -232,10 +234,10 @@ def test_refine_already_satisfied_does_no_work(correction, monkeypatch):
 def test_scaling_is_separate_from_setting_strength(correction):
     correction.scale_corrections(0.4)
     assert correction.error_fraction == 0.2
-    assert correction.line['on_nonlinear'] == 0.2
+    assert 'on_nonlinear' not in correction.line.vars
     assert correction.line.get(correction.correction_knobs) == [4.0, 6.0, 8.0, 14.0]
     correction.set_error_fraction(0.4)
-    assert correction.line['on_error_bpm'] == correction.line['on_nonlinear'] == 0.4
+    assert correction.line['on_error_bpm'] == correction.error_fraction == 0.4
     assert correction.line['on_error_field'] == .2
     assert correction.line['on_error_alignment'] == 0.
     assert correction.line['bpm_offset'] == 0.0004
@@ -250,6 +252,16 @@ def test_scaling_is_separate_from_setting_strength(correction):
     assert correction.line.get(correction.correction_knobs) == [4.0, 6.0, 8.0, 14.0]
 
 
+def test_ramp_progress_survives_rollback_with_all_error_families_off(correction):
+    correction.error_strengths = dict.fromkeys(correction.error_strengths, 0.)
+    correction.set_error_fraction(.3)
+    before = correction.snapshot()
+    correction.set_error_fraction(.8)
+    correction.restore(before)
+    assert correction.error_fraction == .3
+    assert all(correction.line[name] == 0. for name in correction.error_strengths)
+
+
 def test_snapshot_restores_all_trial_state_and_preserves_expressions(correction):
     before = correction.snapshot()
     correction.scale_corrections(0.5)
@@ -258,6 +270,7 @@ def test_snapshot_restores_all_trial_state_and_preserves_expressions(correction)
     correction.restore(before)
     assert correction.snapshot().knob_values == before.knob_values
     assert correction.last_accepted_twiss is before.last_accepted_twiss
+    assert correction.error_fraction == before.error_fraction
     correction.set_error_fraction(0.3)
     assert correction.line['bpm_offset'] == 0.0003
 
@@ -1028,15 +1041,13 @@ def test_second_order_knobs_are_scaled_once_and_rolled_back(correction, monkeypa
     assert correction.line['dko_arc_f'] == .2
 
 
-def test_chromaticity_family_trims_scale_only_through_nonlinear_strength(correction):
+def test_chromaticity_trim_scales_once_around_the_nominal_family_strength(correction):
     module = importlib.import_module('optics_tuning.corr_chromaticity')
     # Installation needs only the family variables, even with no sextupole elements.
     for family in module.SEXTUPOLE_FAMILY_KNOBS:
         correction.line[family] = .2
     knobs = module.install_chromaticity_knobs(correction.line)
     correction.line[knobs[0]] = .4
-    correction.line['chromaticity_strength'] = (
-        correction.line.ref['on_nonlinear'] * correction.line.ref[knobs[0]])
     correction.optimizers = SimpleNamespace(
         chromaticity=SimpleNamespace(
             vary=[SimpleNamespace(name=name) for name in knobs],
@@ -1045,16 +1056,15 @@ def test_chromaticity_family_trims_scale_only_through_nonlinear_strength(correct
                               nominal_knob_values={'tune': 10.}))
     correction._identify_correction_knobs()
     before = correction.snapshot()
-    assert correction.line['chromaticity_strength'] == pytest.approx(.08)
+    assert correction.line['ksf1'] == pytest.approx(.6)
     correction.scale_corrections(.4)
-    assert correction.line[knobs[0]] == .4
+    assert correction.line[knobs[0]] == .8
     assert correction.line['tune'] == 14.
     correction.set_error_fraction(.4)
-    assert correction.line['chromaticity_strength'] == pytest.approx(.16)
-    correction.line[knobs[0]] = .8
+    assert correction.line['ksf1'] == pytest.approx(1.)
     correction.restore(before)
     assert correction.line[knobs[0]] == .4
-    assert correction.line['chromaticity_strength'] == pytest.approx(.08)
+    assert correction.line['ksf1'] == pytest.approx(.6)
 
 
 @pytest.mark.parametrize('existing_correctors', [True, False], ids=['existing', 'missing'])
@@ -1220,7 +1230,7 @@ def test_orbit_correction_accepts_ideal_and_mixed_bpms(correction, monkeypatch, 
 
 
 @pytest.mark.parametrize('initial_value', [0., 1.], ids=['additive', 'scale'])
-def test_shared_reference_keeps_nominal_nonlinear_strength(correction, monkeypatch, initial_value):
+def test_shared_reference_uses_nominal_correction_settings(correction, monkeypatch, initial_value):
     line = correction.line
     line['orbit_y'], line['chrom'], line['chrom2'] = .1, .2, .3
     line.metadata['correction_knobs'] = {
@@ -1239,7 +1249,7 @@ def test_shared_reference_keeps_nominal_nonlinear_strength(correction, monkeypat
         assert kwargs['delta_chrom'] == 3e-4
         assert kwargs['steps_R_matrix'] == {'dx': 2e-8}
         assert line['on_error_bpm'] == 0.
-        assert line['on_nonlinear'] == 1.
+        assert 'on_nonlinear' not in line.vars
         np.testing.assert_array_equal(line.get(knobs),
                                       [0., 0., 0., 0., initial_value, initial_value, 0.])
         return reference
@@ -1249,7 +1259,7 @@ def test_shared_reference_keeps_nominal_nonlinear_strength(correction, monkeypat
     result = prepare_reference(line, delta_chrom=3e-4, steps_R_matrix={'dx': 2e-8})
     assert len(calls) == 1
     assert result is reference
-    assert line['on_nonlinear'] == 1.
+    assert 'on_nonlinear' not in line.vars
     assert line['on_error_bpm'] == .2 and line['on_error_field'] == .1
     correction.set_error_fraction(0.)
     assert result is reference
@@ -1271,7 +1281,6 @@ def test_constructor_uses_supplied_reference_before_starting_ramp(correction, mo
     line = correction.line
     line.env.new('bpm_test', xt.Marker)
     line.insert('bpm_test', at=0.)
-    line['on_nonlinear'] = 1.
     line['on_error_survey'] = .8
     line.metadata['correction_knobs'] = {'optics': {'knobs': ['quad']}}
     reference = stub_twiss(dqx=2., dqy=3., ddqx=40., ddqy=-150.)
@@ -1281,7 +1290,7 @@ def test_constructor_uses_supplied_reference_before_starting_ramp(correction, mo
         assert supplied_reference is reference
         assert line['on_error_bpm'] == line['on_error_field'] == 0.
         assert line['on_error_survey'] == 0.
-        assert line['on_nonlinear'] == 1.
+        assert 'on_nonlinear' not in line.vars
         assert kwargs['delta_chrom'] == 3e-4
         assert kwargs['steps_R_matrix'] == {'dx': 2e-8}
         if 'plane' in kwargs:
@@ -1303,7 +1312,7 @@ def test_constructor_uses_supplied_reference_before_starting_ramp(correction, mo
     calls = []
     def twiss(**kwargs):
         calls.append(kwargs)
-        assert line['on_error_bpm'] == line['on_nonlinear'] == 0.
+        assert line['on_error_bpm'] == 0.
         assert kwargs['co_guess'] is reference.particle_on_co
         assert not kwargs['chrom']
         return reference

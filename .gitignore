@@ -20,8 +20,8 @@ from_satya/
 *.pyc
 
 # Downloaded lattices; keep local knob/error definitions visible to Git.
-/model_definitions/*/*/lattices/*.json
+/model_definitions/*/fccee.json
+/model_definitions/*/*/optics_*.json
 /model_definitions/*/*/circuits/*.xlsx
 /model_definitions/*/*/errors/LT50+WIRE180_seed*.coo
 /prepared_lattices/
-/.cache/acc_model_sources/

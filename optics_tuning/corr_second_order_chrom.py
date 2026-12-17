@@ -65,7 +65,7 @@ def install_second_order_chrom_knobs(line):
     variables. Each receives an additive knl[3] = switch * trim * length term.
     The knobs represent k3 [m^-4], so no physical-magnet grouping is needed.
     Existing knl[3] expressions are preserved; k1 and its correction trims do
-    not modulate the octupole term. Trims remain outside on_nonlinear.
+    not modulate the octupole term.
     """
     assert all(knob not in line.vars for knob in KNOBS), 'Second-order chromaticity knobs already exist'
     table = line.get_table()

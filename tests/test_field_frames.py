@@ -243,7 +243,7 @@ def test_converted_overrides_and_missing_assignments_are_not_ignored(order):
 
 
 def test_current_field_recipe_declares_group_units_and_reviewed_frames():
-    folder = Path(__file__).resolve().parents[1] / 'model_definitions/LCC_107.0.3/z/errors'
+    folder = Path(__file__).resolve().parents[1] / 'model_definitions/LCC_108.4.0/z/errors'
     definitions = read_yaml(folder / 'fccee_z_errors.yaml')
     assert definitions['FIELD_ERROR_DEFAULTS']['reference_frame'] == 'line'
     assert 'units' not in definitions['FIELD_ERROR_DEFAULTS']
@@ -252,5 +252,56 @@ def test_current_field_recipe_declares_group_units_and_reviewed_frames():
         converted = bool({'arc_quadrupole', 'arc_dipole'} & set(entry['magnet_categories']))
         assert entry.get('reference_frame', 'line') == ('aperture_2_clockwise' if converted else 'line')
         assert all('systematic_sign' not in values for values in entry['harmonics'].values())
-    assert all(entry['reference_frame'] == 'aperture_2_clockwise'
-               for entry in definitions['MAGNETIC_CENTRE_ERRORS'])
+    assert 'MAGNETIC_CENTRE_ERRORS' not in definitions  # b1/a1 carry the magnetic-centre error.
+
+
+@pytest.mark.parametrize('direction', ['clockwise', 'counterclockwise'])
+@pytest.mark.parametrize('mode,qf,qd', [
+    # Each operating point's QF and QD ranges for b1, ΔG (b2) and b3, respectively.
+    ('z', [(-249, -125), (-27.8, 18.8), (-14.51, -6.51)], [(-210, -88), (-23, 16.2), (-12.43, -4.43)]),
+    ('w', [(-186, -66), (-19.5, 14.7), (-11.13, -3.13)], [(-168, -48), (-17.2, 13.3), (-10.10, -2.10)]),
+    ('h', [(-142, -24), (-14.3, 12.1), (-8.71, -.71)], [(-136, -18), (-13.6, 12), (-8.35, -.35)]),
+    ('t', [(-134, -16), (-13.5, 12.1), (-8.28, -.28)], [(-138, -20), (-14.9, 13.1), (-8.48, -.48)]),
+])
+def test_arc_manufacturing_fields_reproduce_each_modes_reported_bounds(mode, qf, qd, direction):
+    folder = Path(__file__).resolve().parents[1] / 'model_definitions/LCC_108.4.0' / mode / 'errors'
+    recipe = read_yaml(folder / f'fccee_{mode}_errors.yaml')
+    assert 'MAGNETIC_CENTRE_ERRORS' not in recipe
+    line = xt.Line(elements={'qf': xt.Quadrupole(length=1., k1=.2), 'qd': xt.Quadrupole(length=1., k1=-.2),
+                             'sf': xt.Sextupole(length=1., k2=.3), 'sd': xt.Sextupole(length=1., k2=-.3)})
+    mapping = {n.upper(): [dict(region='ARC12', circuit='c', elements=[n], category=category)]
+               for n, category in [('qf', 'arc_quadrupole'), ('qd', 'arc_quadrupole'),
+                                   ('sf', 'arc_sextupole'), ('sd', 'arc_sextupole')]}
+    bores = dict(beam_name='beam', beam_direction=direction,
+                 magnets={n: dict(region='ARC12', aperture=2) for n in ('qf', 'qd')})
+    sampled = errors.sample_errors(line, recipe, mapping, magnet_bore_mapping=bores)
+    for name in mapping:
+        record = sampled['magnets'][name.lower()]
+        assert 'magnetic_centre' not in record
+        if name in ('QF', 'QD'):
+            limits = dict(zip(('b1', 'b2', 'b3'), qf if name == 'QF' else qd))
+            symmetric = dict(a1=23, a2=12, a3=2, b4=3, a4=3, b5=.5, a5=.5)
+        else:
+            limits = {}
+            symmetric = dict(b1=41.5, a1=41.4, b2=20.3, a2=20.1, b3=8.86, a3=3.18,
+                             b4=5, a4=5, b5=1, a5=1)
+        limits.update({harmonic: (-bound, bound) for harmonic, bound in symmetric.items()})
+        assert record['field_errors'].keys() == limits.keys()
+        for harmonic, bounds in limits.items():
+            term, = record['field_errors'][harmonic]
+            assert term['reference_radius'] == .01 and term['units'] == '1e-4'
+            assert term['error_category'] == 'relative' and term['reference'] == 'live'
+            width = term['random_sigma'] * (1 if int(harmonic[1:]) < 4 else 3)
+            mean = term.get('source_systematic', term['systematic'])
+            assert (mean - width, mean + width) == pytest.approx(bounds)
+
+    errors.install_magnet_field_errors(line, sampled)
+    line['on_error_field_random'] = 0.
+    line['on_error_field'] = 1.
+    strengths = line.get_table(attr=True)
+    direction_sign = 1 if direction == 'clockwise' else -1  # Relative b1 in bore 2.
+    for name, ranges in [('qf', qf), ('qd', qd)]:
+        b1 = sum(ranges[0]) / 2
+        expected_k0l = direction_sign * b1 * 1e-4 * .01 * line[name].k1 * line[name].length
+        assert strengths['k0l', name] == pytest.approx(expected_k0l)
+        assert line[name].shift_x == line[name].shift_y == 0.

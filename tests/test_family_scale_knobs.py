@@ -119,7 +119,6 @@ def test_scale_switch_multiplies_the_whole_family_and_preserves_existing_setting
     from optics_tuning.workflows.correction_workflow import ideal_knob_settings
     line['on_tune_corr'] = line['on_chromaticity_corr'] = 0.
     assert line['qf'].k1 == line['sf1'].k2 == 0.
-    knobs.install_nonlinear_switch(line)
     line.set(ideal_knob_settings(line))
     assert line['qf'].k1 == pytest.approx(.21)
     assert line['sf1'].k2 == pytest.approx(.153)
@@ -154,18 +153,13 @@ def test_tune_scales_follow_signed_families_and_upstream_changes(knobs, line):
     assert line['qd'].k1 == pytest.approx(-.855)
 
 
-def test_chromaticity_scales_compose_once_with_nonlinear_switch(knobs, line):
-    knobs.install_nonlinear_switch(line)
+def test_chromaticity_scales_follow_the_signed_family_excitation(knobs, line):
     knobs.install_chromaticity_knobs(line, type='scale')
     line['ksf1_chromaticity_corr'] = 1.02
-    line['on_nonlinear'] = .5
-    assert line['sf1'].k2 == pytest.approx(.153)
-    assert line['sf2'].k2 == pytest.approx(.1)
-    assert line['sd1'].k2 == pytest.approx(-.15)
-    assert line['sd2'].k2 == pytest.approx(-.1)
-    line['on_nonlinear'] = 0.
-    assert line['sf1'].k2 == 0.
-    line['on_nonlinear'] = 1.
+    assert line['sf1'].k2 == pytest.approx(.306)
+    assert line['sf2'].k2 == pytest.approx(.2)
+    assert line['sd1'].k2 == pytest.approx(-.3)
+    assert line['sd2'].k2 == pytest.approx(-.2)
     line['sext_base'] = .2
     assert line['sf1'].k2 == pytest.approx(.612)
     assert line['sd1'].k2 == pytest.approx(-.6)

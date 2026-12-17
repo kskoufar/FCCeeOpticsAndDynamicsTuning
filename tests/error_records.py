@@ -10,7 +10,7 @@ from lattice_io import read_yaml
 def mapping_for(line, model_input, **catalogue_changes):
     """Group a test line using its catalogue and any replacement catalogue entries."""
     path = model_input.parent.parent / 'circuits'
-    catalogue = read_yaml(path / 'fccee_z_circuits.yaml')
+    catalogue = read_yaml(path / 'fccee_z_circuits_beam_1.yaml')
     catalogue.update(catalogue_changes)
     sections = build_sections(line)
     return group_magnets_by_family(line, catalogue, sections)

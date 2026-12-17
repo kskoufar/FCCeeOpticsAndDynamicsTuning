@@ -20,9 +20,8 @@ def coupling_problem(monkeypatch, temp_context_default_func):
         'q': xt.Quadrupole(length=1.)})
     line['family'] = .2
     line['existing_skew'] = .1
-    line['on_nonlinear'] = .5
     for name in ('sf.0', 'sf.1', 'sd'):
-        line.ref[name].k2 = line.ref['family'] * line.ref['on_nonlinear']
+        line.ref[name].k2 = line.ref['family']
     line.ref['sf.0'].ksl[1] = line.ref['existing_skew']
     return install, line
 
@@ -40,11 +39,10 @@ def test_coupling_trims_preserve_fields_and_act_independently(coupling_problem, 
     line.set(knobs, [.4, -.2, .3])
     np.testing.assert_allclose([line[name].ksl[1] for name in ('sf.0', 'sf.1', 'sd')],
                                [.5, -.2, .3])
-    line['on_nonlinear'] = 0.
+    line['family'] = 0.
     assert line['sf.0'].k2 == 0.
     assert line['sf.0'].ksl[1] == pytest.approx(.5)
-    line['family'] = .4
-    line['on_nonlinear'] = .5
+    line['family'] = .2
     assert line['sf.0'].k2 == pytest.approx(.2)
     line['existing_skew'] = .3
     assert line['sf.0'].ksl[1] == pytest.approx(.7)

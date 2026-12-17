@@ -33,23 +33,44 @@ def test_interrupted_lattice_download_can_be_retried(model_root, monkeypatch):
     socket.makefile.return_value = BytesIO(header + content[:6])
     interrupted = HTTPResponse(socket)
     interrupted.begin()
-    responses = iter([interrupted, BytesIO(content)])
+    responses = iter([interrupted, BytesIO(content), BytesIO(b'{}')])
     monkeypatch.setattr(lattice_io, 'urlopen', lambda url, timeout: next(responses))
     with pytest.raises(IncompleteRead):
-        lattice_io.get_model_path('model-a', 'z')
+        lattice_io.get_model_paths('model-a', 'z')
 
-    folder = model_root / 'model-a/z/lattices'
+    folder = model_root / 'model-a'
     assert list(folder.glob('*')) == []
-    path = lattice_io.get_model_path('model-a', 'z')
+    path, strengths = lattice_io.get_model_paths('model-a', 'z')
     assert path.read_bytes() == content
-    assert list(folder.iterdir()) == [path]
+    assert strengths.read_bytes() == b'{}'
+
+
+def test_combined_model_downloads_geometry_once_for_both_modes(model_root, monkeypatch):
+    tag = 'LCC_108.4.0'
+    requests = []
+
+    def fetch(url, timeout):
+        request = urlsplit(url)
+        assert parse_qs(request.query)['ref'] == [tag]
+        source = unquote(request.path).split('/files/')[1].removesuffix('/raw')
+        requests.append(source)
+        return BytesIO(source.encode())
+
+    monkeypatch.setattr(lattice_io, 'urlopen', fetch)
+    for mode in ('z', 't', 'z'):
+        geometry, strengths = lattice_io.get_model_paths(tag, mode)
+        assert geometry == model_root / tag / 'fccee.json'
+        assert strengths == model_root / tag / mode / f'optics_{mode}.json'
+        assert geometry.read_bytes() == b'fccee.json'
+        assert strengths.read_text() == f'strengths/optics_{mode}.json'
+    assert requests == ['fccee.json', 'strengths/optics_z.json', 'strengths/optics_t.json']
 
 
 @pytest.mark.parametrize('mode', ['z', 'w'])
 def test_empty_model_structure_needs_no_definition_files(model_root, mode):
     folder = lattice_io.create_model_folders('model-a', mode)
     assert folder == model_root / 'model-a' / mode
-    assert {path.name for path in folder.iterdir()} == {'lattices', 'circuits', 'errors', 'knobs', 'machine_parameters'}
+    assert {path.name for path in folder.iterdir()} == {'circuits', 'errors', 'knobs', 'machine_parameters'}
     assert all(path.is_dir() and not list(path.iterdir()) for path in folder.iterdir())
 
 
@@ -68,7 +89,6 @@ def test_repeated_folder_creation_preserves_all_existing_contents(model_root):
     for _ in range(2):
         assert lattice_io.create_model_folders('model-a', 'z') == folder
         assert all((folder / name).read_bytes() == content for name, content in files.items())
-    assert (folder / 'lattices').is_dir()
     assert (folder / 'circuits').is_dir()
 
 
@@ -162,14 +182,12 @@ def test_parameter_script_requires_one_match_across_all_pages(monkeypatch, match
         lattice_io.find_parameter_script('lattice-tag')
 
 
-@pytest.mark.parametrize('mode', ['z', 'w'])
+@pytest.mark.parametrize('mode', ['z', 'w', 'h', 't'])
 def test_git_download_and_cache_reuse(tmp_path, monkeypatch, mode):
     payload = b'{"elements": {}, "lines": {}}'
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'exact_tag').write_text('Unrelated file with the same name as the tag')
     monkeypatch.setattr(lattice_io, 'MODEL_DEFINITIONS_ROOT', tmp_path / 'model_definitions')
-    downloaded = (tmp_path / 'model_definitions' / 'exact_tag'
-                  / mode / 'lattices' / f'fccee_{mode}.json')
     calls = []
 
     def fetch(url, timeout):
@@ -177,14 +195,12 @@ def test_git_download_and_cache_reuse(tmp_path, monkeypatch, mode):
         return BytesIO(payload)
 
     monkeypatch.setattr(lattice_io, 'urlopen', fetch)
-    assert not downloaded.parent.parent.exists()
-    assert lattice_io.get_model_path('exact_tag', mode) == downloaded
-    assert downloaded.read_bytes() == payload
-    # Lattice retrieval creates only its parent; full structure creation is separate.
-    assert {folder.name for folder in downloaded.parent.parent.iterdir()} == {'lattices'}
-    assert 'ref=exact_tag' in calls[0]
-    assert f'lattices%2F{mode}%2Ffccee_{mode}.json' in calls[0]
-    downloaded.write_bytes(b'local edit')
-    assert lattice_io.get_model_path('exact_tag', mode) == downloaded
-    assert downloaded.read_bytes() == b'local edit'
-    assert len(calls) == 1
+    geometry, strengths = lattice_io.get_model_paths('exact_tag', mode)
+    assert geometry == tmp_path / 'model_definitions/exact_tag/fccee.json'
+    assert strengths == geometry.parent / mode / f'optics_{mode}.json'
+    assert geometry.read_bytes() == strengths.read_bytes() == payload
+    assert all('ref=exact_tag' in url for url in calls)
+    strengths.write_bytes(b'local edit')
+    assert lattice_io.get_model_paths('exact_tag', mode) == (geometry, strengths)
+    assert strengths.read_bytes() == b'local edit'
+    assert len(calls) == 2

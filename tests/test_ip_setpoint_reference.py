@@ -9,7 +9,7 @@ from optics_tuning.workflows.correction_workflow import ideal_knob_settings, pre
 def test_reference_disables_the_seed_correction_and_preserves_its_calibration(monkeypatch):
     line = xt.Line(elements={'sext': xt.Sextupole(length=.6)})
     line.set(dict(ip_corr=.75, ipa_f1001_re_corr=40e-6, zero_trim=3e-5, f1001_weight=.4,
-                  on_error_bpm=.8, on_nonlinear=1.))
+                  on_error_bpm=.8))
     line.ref['sext'].ksl[1] = line.ref['ip_corr'] * (
         line.ref['zero_trim'] + line.ref['f1001_weight'] * line.ref['ipa_f1001_re_corr'])
     line.metadata['correction_knobs'] = {
@@ -46,7 +46,7 @@ def test_reference_disables_the_individual_ip_knob_offset(group, command, monkey
     line = xt.Line(elements={'sext': xt.Sextupole(length=.6)})
     switch = 'on_' + command
     line.set({command: 4e-5, switch: .5, 'offset': 3e-5, 'weight': .4,
-              'on_error_bpm': 1., 'on_nonlinear': 1.})
+              'on_error_bpm': 1.})
     line.ref['sext'].ksl[1] = line.ref[switch] * (line.ref['offset'] + line.ref['weight'] * line.ref[command])
     line.metadata['correction_knobs'] = {
         'switches': {command: switch}, group: {'knobs': {command: {'ip': 'ipa'}}},

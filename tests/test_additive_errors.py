@@ -9,7 +9,6 @@ import xtrack as xt
 
 from errors import STATIC_ERROR_FAMILY_SWITCHES
 import errors
-import knobs
 from circuits_and_families import main_field, remember_main_field
 from error_records import mapping_for
 from lattice_io import read_yaml
@@ -102,55 +101,34 @@ def test_adding_errors_to_old_metadata_does_not_require_or_copy_noise_settings(a
     assert metadata['measurement_sigmas'] == dict(orbit_m=1e-6)
 
 
-def test_live_error_added_to_older_saved_multipole_follows_the_final_ramp(tmp_path):
+def test_saved_multipole_retains_its_live_main_for_a_later_error(tmp_path):
     line = xt.Line(elements={'m': xt.Multipole(knl=[0., 0., .3], main_order=2)})
-    record = remember_main_field(line, 'm')
-    # Earlier error-only JSON kept the clean coefficients without a live_component record.
-    record.pop('live_component')
-    record.pop('live_component_key')
-    path = tmp_path / 'older_errors.json'
+    line['excitation'] = .3
+    line.ref['m'].knl[2] = line.ref['excitation']
+    remember_main_field(line, 'm')
+    path = tmp_path / 'multipole.json'
     line.to_json(path)
     line = xt.load(path, with_progress=False)
-
     add_fields(line, [field_rule(0, True, .1)])
     line['on_error_field'] = 1.
-    assert 'on_nonlinear' not in line.vars
     assert line['m'].ksl[0] == pytest.approx(.03)
-    knobs.install_nonlinear_switch(line)
-    line['on_nonlinear'] = .5
+    line['excitation'] = .15
     assert line['m'].ksl[0] == pytest.approx(.015)
 
 
-def test_new_octupole_error_joins_the_ramp_only_when_the_knob_installer_runs():
+def test_two_absolute_octupole_errors_share_the_field_switch():
     line = xt.Line(elements={'m': xt.Quadrupole(length=1., k1=.3)})
     add_fields(line, [field_rule(3, False, .04, 'absolute')])
-    line['on_error_field'] = 1.
-    assert 'on_nonlinear' not in line.vars
-    assert line['m'].knl[3] == pytest.approx(.04)
-
-    knobs.install_nonlinear_switch(line)
-    line['on_nonlinear'] = .5
-    assert line['m'].knl[3] == pytest.approx(.02)
-
-    # The earlier error still follows the half ramp. The new fixed error enters at full strength.
-    controls = deepcopy(line.metadata['correction_knobs'])
     add_fields(line, [field_rule(3, False, .06, 'absolute')], seed=22)
-    assert line.metadata['correction_knobs'] == controls
-    assert line['m'].knl[3] == pytest.approx(.02 + .06)
-    sampled = deepcopy(line.metadata['tuning_errors'])
-    for _ in range(2):
-        knobs.install_nonlinear_switch(line)
-        assert line['m'].knl[3] == pytest.approx(.05)
-        assert line['on_nonlinear'] == .5
-    assert line.metadata['tuning_errors'] == sampled
-    line['on_nonlinear'] = 1.
-    assert line['m'].knl[3] == pytest.approx(.10)
+    for fraction in (0., .5, 1.):
+        line['on_error_field'] = fraction
+        assert line['m'].knl[3] == pytest.approx(fraction * .10)
+        assert line['m'].k1 == .3
 
 
 @pytest.mark.parametrize('kind', ['Multipole', 'Sextupole'])
-@pytest.mark.parametrize('stage', [0, 1, 2])
 @pytest.mark.parametrize('skew', [False, True])
-def test_additions_before_and_after_nonlinear_switch_have_one_ramp(kind, stage, skew, tmp_path):
+def test_successive_field_installations_preserve_relative_and_absolute_terms(kind, skew, tmp_path):
     magnet = (xt.Multipole(knl=[0., 0., 0.], main_is_skew=skew)
               if kind == 'Multipole' else xt.Sextupole(length=1., main_is_skew=skew))
     line = xt.Line(elements={'m': magnet, 'd': xt.Drift(length=.4)})
@@ -159,30 +137,22 @@ def test_additions_before_and_after_nonlinear_switch_have_one_ramp(kind, stage, 
         getattr(line.ref['m'], 'ksl' if skew else 'knl')[2] = line.ref['excitation']
     else:
         setattr(line.ref['m'], 'k2s' if skew else 'k2', line.ref['excitation'])
-    if stage == 0:
-        knobs.install_nonlinear_switch(line)
-        line['on_nonlinear'] = 0.
     add_fields(line, [field_rule(2, skew, .01, 'absolute')])
-    if stage == 1:
-        knobs.install_nonlinear_switch(line)
-        line['on_nonlinear'] = .5
     add_fields(line, [field_rule(2, skew, .1), field_rule(2, skew, .2, reference='initial'),
                       field_rule(4, True, .02, 'absolute'),
                       field_rule(0, False, .02)])
-    if stage == 2:
-        knobs.install_nonlinear_switch(line)
-    knobs.install_nonlinear_switch(line)
-    path = tmp_path / 'nonlinear_additions.json'
+    path = tmp_path / 'successive_fields.json'
     line.to_json(path)
     line = xt.load(path, with_progress=False)
-    for ramp in (0., .5, 1.):
-        for family_scale in (0., .4, 1.):
-            line['on_nonlinear'] = ramp
-            line['on_error_field'] = family_scale
+    for strength in (0., .15, .3):
+        line['excitation'] = strength
+        for fraction in (0., .4, 1.):
+            line['on_error_field'] = fraction
             table = line.get_table(attr=True)
-            assert table[f'k2{"s" if skew else ""}l', 'm'] == pytest.approx(ramp * (.3 + family_scale * .10))
-            assert table['k4sl', 'm'] == pytest.approx(ramp * family_scale * .02)
-            assert table['k0l', 'm'] == pytest.approx(ramp * family_scale * .006)
+            expected = strength + fraction * (.01 + .1 * strength + .2 * .3)
+            assert table[f'k2{"s" if skew else ""}l', 'm'] == pytest.approx(expected)
+            assert table['k4sl', 'm'] == pytest.approx(fraction * .02)
+            assert table['k0l', 'm'] == pytest.approx(fraction * .02 * strength)
 
 
 @pytest.mark.parametrize('skew', [False, True])
@@ -384,7 +354,7 @@ def test_later_support_and_bpm_errors_keep_parent_motion_once(girder_first, tmp_
     if girder_first:
         first.update(support)
     errors.install_errors(line, first, mapping, seed=11)
-    for switch in STATIC_ERROR_FAMILY_SWITCHES:
+    for switch in (*STATIC_ERROR_FAMILY_SWITCHES, 'on_error_girder'):
         line[switch] = 1.
     if not girder_first:
         errors.install_errors(line, mechanical_recipe(**support), mapping, seed=22)
@@ -397,6 +367,8 @@ def test_later_support_and_bpm_errors_keep_parent_motion_once(girder_first, tmp_
         BPM_READOUT_ERRORS=dict(shift_x=dict(systematic=.000007), rot_s_rad=dict(systematic=.000009)))
     samples = deepcopy(line.metadata['tuning_errors']['bpm_samples'])
     errors.install_errors(line, extra, mapping, seed=33)
+    assert line['q'].rot_s_rad == .0005  # Design tilt of the input quadrupole.
+    assert line['q'].rot_s_rad_no_frame == pytest.approx(.0006 + .0004 + .00008 + .00004)
     assert line['q'].shift_x == pytest.approx(.000610)
     assert line['s'].shift_x == pytest.approx(.000260)
     assert errors.get_bpm_alignment(line)['bpm_q']['shift_x'] == pytest.approx(.000627)
@@ -414,7 +386,7 @@ def test_later_support_and_bpm_errors_keep_parent_motion_once(girder_first, tmp_
     line.to_json(path)
     line = xt.load(path, with_progress=False)
     assert errors.get_bpm_alignment(line)['bpm_q']['rot_s_rad'] == pytest.approx(.000909)
-    for switch in STATIC_ERROR_FAMILY_SWITCHES:
+    for switch in (*STATIC_ERROR_FAMILY_SWITCHES, 'on_error_girder'):
         line[switch] = 0.
     assert errors.get_bpm_alignment(line)['bpm_q']['shift_x'] == pytest.approx(.0002)
     assert errors.get_bpm_alignment(line)['bpm_q']['rot_s_rad'] == 0.
@@ -501,7 +473,8 @@ def test_adding_misalignment_preserves_a_partial_field_setting():
         elements=['m'], axes=dict(shift_x=dict(systematic=20e-6)))])
     errors.install_errors(line, recipe, {})
     assert line['on_error_field'] == .25
-    assert line['on_error_alignment'] == line['on_error_girder'] == line['on_error_bpm'] == 0.
+    assert line['on_error_alignment'] == line['on_error_bpm'] == 0.
+    assert 'on_error_girder' not in line.vars
     assert line.get_table(attr=True)['k1l', 'm'] == pytest.approx(.31)
     assert line['m'].shift_x == 0.
 
@@ -512,7 +485,7 @@ def test_adding_misalignment_preserves_a_partial_field_setting():
 
 
 def test_overlapping_field_definitions_add_with_independent_conventions(model_input, magnets_by_family):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     definitions['FIELD_ERRORS'].append(dict(
         families=['QF2A'], error_category='relative', units='native', reference='live',
@@ -531,7 +504,7 @@ def test_overlapping_field_definitions_add_with_independent_conventions(model_in
 
 
 def test_individual_field_addition_targets_one_independent_magnet(model_input, error_families):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     line['qf2a.0'].length = .5
     line.env.new('qf2a.1', xt.Quadrupole, length=.5, k1='kqf2')
     names = list(line.element_names)
@@ -558,7 +531,7 @@ def test_individual_field_addition_targets_one_independent_magnet(model_input, e
 
 
 def test_extra_misalignment_is_another_main_list_entry(model_input, magnets_by_family):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     definitions['MAGNET_MISALIGNMENT_ERRORS'].append(dict(
         name='individual_offset', elements=['qf2a.0'],
@@ -586,7 +559,7 @@ def test_extra_misalignment_is_another_main_list_entry(model_input, magnets_by_f
 
 
 def test_overlapping_list_entries_add_with_independent_draws(model_input, error_families):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     families = deepcopy(error_families)
     families['QF2A'] += families.pop('QD1A')
     mapping = mapping_for(line, model_input, families=families)

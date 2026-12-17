@@ -93,26 +93,26 @@ def model_input(tmp_path, monkeypatch, temp_context_default_func):
                 ('arc_' + ip, xt.Drift, {'length': 1.})):
             env.new(name, kind, **settings)
             elements.append(name)
-    line = env.new_line(components=elements, name='fccee_p_ring')
+    line = env.new_line(components=elements, name='z_p')
     line.particle_ref = xp.Particles(p0c=45.6e9, mass0=xp.ELECTRON_MASS_EV, q0=1.)
-    path = (tmp_path / 'model_definitions' / 'LCC_107.0.3'
-            / 'z' / 'lattices' / 'fccee_z.json')
+    path = (tmp_path / 'model_definitions' / 'LCC_108.4.0'
+            / 'z' / 'local_input' / 'test_ring.json')
     path.parent.mkdir(parents=True)
     env.to_json(path)
 
     # A temporary definition tree accompanies this synthetic lattice.
     definitions = (Path(__file__).resolve().parents[1] / 'model_definitions'
-                   / 'LCC_107.0.3' / 'z')
+                   / 'LCC_108.4.0' / 'z')
     catalogue = dict(
-        location_pattern=read_yaml(definitions / 'circuits/fccee_z_circuits.yaml')['location_pattern'],
+        location_pattern=read_yaml(definitions / 'circuits/fccee_z_circuits_beam_1.yaml')['location_pattern'],
         families={'QF2A': ['qf2a.0'], 'QD1A': ['qd1a.0'],
                   'SF1A': ['sf1a.0'], 'SF2A': ['sf2a.0'],
                   'SD1A': ['sd1a.0'], 'SD2A': ['sd2a.0'], 'B': ['b']},
         circuits={}, regions={'ARC12': ['qf2a.0', 'qd1a.0', 'sf1a.0', 'sf2a.0',
                                        'sd1a.0', 'sd2a.0', 'b']}, individually_powered=['b'],
         source=dict(repository=lattice_io.CIRCUIT_REPOSITORY, ref='main',
-                    file='LCC_107/FCC_Magnet_Report_z.xlsx'))
-    circuits_path = path.parent.parent / 'circuits' / 'fccee_z_circuits.yaml'
+                    file='LCC_108/FCC_Magnet_Report_z_beam_1.xlsx'))
+    circuits_path = path.parent.parent / 'circuits' / 'fccee_z_circuits_beam_1.yaml'
     circuits_path.parent.mkdir()
     write_yaml(circuits_path, catalogue)
     for kind in ('knobs', 'errors'):
@@ -124,6 +124,12 @@ def model_input(tmp_path, monkeypatch, temp_context_default_func):
             # The synthetic ring has no SDY or SFX magnets for the IP dispersion knobs.
             for section in ('IP_DY', 'IP_DPY', 'IP_F1001', 'IP_F1010', 'IP_WAIST'):
                 recipe[section]['knobs'] = []
+            # This single-line fixture has plain family variable names.
+            for group in ('TUNE', 'CHROMATICITY', 'SECOND_ORDER_CHROMATICITY'):
+                for command in recipe[group]['knobs']:
+                    for selector in command['targets']:
+                        for key, value in selector.items():
+                            selector[key] = value.removesuffix('.{beam}')
             write_yaml(target, recipe)
         else:
             copyfile(source, target)
@@ -132,8 +138,8 @@ def model_input(tmp_path, monkeypatch, temp_context_default_func):
     # This synthetic ring puts its magnets in one wrapping interval.
     start, end = 'end_straight_start_ds_ipl', 'end_ds_start_straight_ipa'
     magnet_bore_definitions['REGION_BOUNDARIES'] = {
-        'fccee_p_ring': {'ARC12': [start, end]},
-        'fccee_e_ring': {'ARC12': [end, start]}}
+        'z_p': {'ARC12': [start, end]},
+        'z_e': {'ARC12': [end, start]}}
     write_yaml(circuits_path.parent / source.name, magnet_bore_definitions)
     # Source-comparison cases use independent test data, not old model revisions.
     write_yaml(path.parent.parent / 'errors/original_errors.yaml', original_error_definitions())
@@ -145,12 +151,12 @@ def model_input(tmp_path, monkeypatch, temp_context_default_func):
 @pytest.fixture
 def error_families(model_input):
     """Read the catalogue families of the test ring."""
-    path = model_input.parent.parent / 'circuits' / 'fccee_z_circuits.yaml'
+    path = model_input.parent.parent / 'circuits' / 'fccee_z_circuits_beam_1.yaml'
     return read_yaml(path)['families']
 
 
 @pytest.fixture
 def magnets_by_family(model_input):
     """Group magnets on the test ring using its catalogue and lattice sections."""
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     return mapping_for(line, model_input)

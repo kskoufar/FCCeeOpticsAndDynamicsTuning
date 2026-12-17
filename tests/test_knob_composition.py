@@ -21,7 +21,6 @@ def model():
 def test_custom_layers_preserve_all_study_controls_and_independent_octupole(tmp_path):
     line = model()
     recipe = dict(
-        NONLINEAR=dict(knobs=[dict(knob_name='ramp')]),
         ORBIT=dict(knobs=[dict(knob_name='kick', targets=[dict(elements='h', field='knl[0]')])]),
         OPTICS=dict(knobs=[dict(knob_name='optics_q', targets=[dict(elements='q')])]),
         COUPLING=dict(knobs=[dict(knob_name='skew_s', targets=[dict(elements='s', field='ksl[1]')])]),
@@ -42,21 +41,18 @@ def test_custom_layers_preserve_all_study_controls_and_independent_octupole(tmp_
     install(line)
     line.set(dict(tune=.02, ts=.5, gain=1.2, gain_switch=.5, offset=.04, q_gain=1.5,
                   kick=.01, kick_gain=1.1, optics_q=.003, skew_s=.004, skew_gain=.7,
-                  oct=.03, oct_gain=1.3, sext_bias=.1, ramp=0.))
+                  oct=.03, oct_gain=1.3, sext_bias=.1))
     assert line['q'].k1 == pytest.approx((((.2 + .5 * .02) * .5 * 1.2 + .04) + .003) * 1.5)
     assert line['h'].knl[0] == pytest.approx(-.01 * 1.1)
     assert line['s'].ksl[1] == pytest.approx(.004 * .7)
-    assert line['q'].knl[3] == pytest.approx(.03 * 2 * 1.3)
-    assert line['s'].k2 == pytest.approx(.1)
+    assert line['q'].knl[3] == pytest.approx((.08 + .03 * 2) * 1.3)
+    assert line['s'].k2 == pytest.approx(1.4 + .1)
     path = tmp_path / 'composed.json'
     line.to_json(path)
     line = xt.load(path, with_progress=False)
     before = deepcopy(line.to_dict())
     install(line)
     np.testing.assert_equal(line.to_dict(), before)
-    line['ramp'] = .5
-    assert line['q'].knl[3] == pytest.approx((.5 * .08 + .03 * 2) * 1.3)
-    assert line['s'].k2 == pytest.approx(.5 * 1.4 + .1)
 
 
 def test_unregistered_outer_factor_cannot_disguise_a_changed_additive_trim():
@@ -67,33 +63,6 @@ def test_unregistered_outer_factor_cannot_disguise_a_changed_additive_trim():
     line.ref['kf'] *= line.ref['unknown_gain']
     with pytest.raises(ValueError, match='trim|connection'):
         knobs.install_tune_knobs(line, tune)
-
-
-def test_installing_the_custom_trim_before_the_nonlinear_ramp_retains_that_order():
-    line = model()
-    custom = dict(knob_name='extra', targets=[dict(elements='s')])
-    knobs.install_knob(line, custom)
-    assert line.metadata['correction_knobs']['custom']['extra']['targets'][str(line.ref['s'].k2)] == 'lattice_field'
-    knobs.install_nonlinear_switch(line)
-    line['extra'], line['on_nonlinear'] = .1, .5
-    assert line['s'].k2 == pytest.approx(.5 * (1.4 + .1))
-    before = deepcopy(line.to_dict())
-    knobs.install_knob(line, custom)
-    knobs.install_nonlinear_switch(line)
-    np.testing.assert_equal(line.to_dict(), before)
-
-
-def test_registered_independent_study_trim_stays_outside_the_ramp_when_the_field_gains_a_term():
-    line = model()
-    knobs.install_nonlinear_switch(line)
-    knobs.install_knob(line, dict(knob_name='extra', targets=[dict(elements='s')]))
-    assert line.metadata['correction_knobs']['custom']['extra']['targets'][str(line.ref['s'].k2)] == 'independent_field'
-    line['extra'], line['lattice_bias'] = .1, .02
-    line.ref['s'].k2 += line.ref['lattice_bias']
-    knobs.install_nonlinear_switch(line)
-    for ramp in (0., .5, 1.):
-        line['on_nonlinear'] = ramp
-        assert line['s'].k2 == pytest.approx((1.4 + .02) * ramp + .1)
 
 
 def test_tune_scale_and_local_trim_can_follow_custom_knobs():

@@ -31,7 +31,7 @@ def test_prepared_knob_handoff_help_without_loading_a_machine():
 def test_001_preserves_already_installed_controls(temp_context_default_func, tmp_path):
     line = xt.Line(elements=[xt.Multipole(knl=[0.])], element_names=['hcor_q'])
     values = dict(base_kick=2e-6, orbit_corr_hcor_q_x=3e-6,
-                  on_orbit_corr=1., on_nonlinear=.7, on_error_bpm=.2,
+                  on_orbit_corr=1., on_error_bpm=.2,
                   on_corr_optics=.3, on_coupling_corr=.4, on_tune_corr=.5)
     line.vars.update(values)
     line.ref['hcor_q'].knl[0] = (
@@ -39,7 +39,7 @@ def test_001_preserves_already_installed_controls(temp_context_default_func, tmp
     line.metadata['correction_knobs'] = dict(
         orbit=dict(x=dict(knobs=['orbit_corr_hcor_q_x'], correctors=['hcor_q'], units='rad'),
                    y=dict(knobs=[], correctors=[], units='rad')),
-        switches=dict(orbit='on_orbit_corr', nonlinear='on_nonlinear',
+        switches=dict(orbit='on_orbit_corr',
                       optics='on_corr_optics', coupling='on_coupling_corr',
                       tunes='on_tune_corr'))
     path = tmp_path / 'prepared_input.json'
@@ -114,7 +114,6 @@ def test_analysis_temporarily_restores_initial_controls_then_corrected_values(
         names.append(name)
     line = env.new_line(components=names)
     from lattice_preparation import knobs
-    knobs.install_nonlinear_switch(line)
     tune_knobs = knobs.install_tune_knobs(line, type=tune_mode)
     chroma_knobs = knobs.install_chromaticity_knobs(line, type=chroma_mode)
     line['on_error_bpm'] = 0.
@@ -124,7 +123,7 @@ def test_analysis_temporarily_restores_initial_controls_then_corrected_values(
     chroma_initial = 1. if chroma_mode == 'scale' else 0.
     line.set(tune_knobs, [tune_initial + .006, tune_initial - .003])
     line.set(chroma_knobs, np.array([.02, -.01, .03, -.02]) + chroma_initial)
-    line['on_error_bpm'], line['on_nonlinear'] = .8, .7
+    line['on_error_bpm'] = .8
     for switch in ('on_tune_corr', 'on_chromaticity_corr'):
         if switch in line.vars:
             line[switch] = .4
@@ -135,7 +134,7 @@ def test_analysis_temporarily_restores_initial_controls_then_corrected_values(
     calls = []
 
     def check_reference_state():
-        assert line['on_error_bpm'] == 0. and line['on_nonlinear'] == 1.
+        assert line['on_error_bpm'] == 0.
         np.testing.assert_array_equal(line.get(tune_knobs), [tune_initial] * 2)
         np.testing.assert_array_equal(line.get(chroma_knobs), [chroma_initial] * 4)
         table = line.get_table(attr=True)

@@ -1,0 +1,114 @@
+# LCC_108.4.0. Bore 2 is the outer reference aperture of the clockwise field tables.
+# Both beams use clockwise geographic region labels here. Marker pairs follow each beam in tracking order.
+# The longer of the two paths between corresponding arc markers is outer. Its adjoining suppressors use the same bore.
+STATUS: 'Bores from the two native 108.4 beam paths.'
+
+BEAM_DIRECTIONS:
+  z_p: clockwise
+  z_e: counterclockwise
+
+ARCS: [ARC12, ARC23, ARC34, ARC45, ARC56, ARC67, ARC78, ARC81]
+
+BEAM_APERTURES:
+  z_p:
+    DS1R: 2
+    ARC12: 2
+    DS2L: 2
+    DS2R: 1
+    ARC23: 1
+    DS3L: 1
+    DS3R: 2
+    ARC34: 2
+    DS4L: 2
+    DS4R: 1
+    ARC45: 1
+    DS5L: 1
+    DS5R: 2
+    ARC56: 2
+    DS6L: 2
+    DS6R: 1
+    ARC67: 1
+    DS7L: 1
+    DS7R: 2
+    ARC78: 2
+    DS8L: 2
+    DS8R: 1
+    ARC81: 1
+    DS1L: 1
+  z_e:
+    DS1R: 1
+    ARC12: 1
+    DS2L: 1
+    DS2R: 2
+    ARC23: 2
+    DS3L: 2
+    DS3R: 1
+    ARC34: 1
+    DS4L: 1
+    DS4R: 2
+    ARC45: 2
+    DS5L: 2
+    DS5R: 1
+    ARC56: 1
+    DS6L: 1
+    DS6R: 2
+    ARC67: 2
+    DS7L: 2
+    DS7R: 1
+    ARC78: 1
+    DS8L: 1
+    DS8R: 2
+    ARC81: 2
+    DS1L: 2
+
+REGION_BOUNDARIES:
+  z_p:
+    DS1R: [end_straight_start_ds_ipa.p, end_ds_start_arc_ipa.p]
+    ARC12: [end_ds_start_arc_ipa.p, end_arc_start_ds_ipb.p]
+    DS2L: [end_arc_start_ds_ipb.p, end_ds_start_straight_ipb.p]
+    DS2R: [end_straight_start_ds_ipb.p, end_ds_start_arc_ipb.p]
+    ARC23: [end_ds_start_arc_ipb.p, end_arc_start_ds_ipd.p]
+    DS3L: [end_arc_start_ds_ipd.p, end_ds_start_straight_ipd.p]
+    DS3R: [end_straight_start_ds_ipd.p, end_ds_start_arc_ipd.p]
+    ARC34: [end_ds_start_arc_ipd.p, end_arc_start_ds_ipf.p]
+    DS4L: [end_arc_start_ds_ipf.p, end_ds_start_straight_ipf.p]
+    DS4R: [end_straight_start_ds_ipf.p, end_ds_start_arc_ipf.p]
+    ARC45: [end_ds_start_arc_ipf.p, end_arc_start_ds_ipg.p]
+    DS5L: [end_arc_start_ds_ipg.p, end_ds_start_straight_ipg.p]
+    DS5R: [end_straight_start_ds_ipg.p, end_ds_start_arc_ipg.p]
+    ARC56: [end_ds_start_arc_ipg.p, end_arc_start_ds_iph.p]
+    DS6L: [end_arc_start_ds_iph.p, end_ds_start_straight_iph.p]
+    DS6R: [end_straight_start_ds_iph.p, end_ds_start_arc_iph.p]
+    ARC67: [end_ds_start_arc_iph.p, end_arc_start_ds_ipj.p]
+    DS7L: [end_arc_start_ds_ipj.p, end_ds_start_straight_ipj.p]
+    DS7R: [end_straight_start_ds_ipj.p, end_ds_start_arc_ipj.p]
+    ARC78: [end_ds_start_arc_ipj.p, end_arc_start_ds_ipl.p]
+    DS8L: [end_arc_start_ds_ipl.p, end_ds_start_straight_ipl.p]
+    DS8R: [end_straight_start_ds_ipl.p, end_ds_start_arc_ipl.p]
+    ARC81: [end_ds_start_arc_ipl.p, end_arc_start_ds_ipa.p]
+    DS1L: [end_arc_start_ds_ipa.p, end_ds_start_straight_ipa.p]
+  z_e:
+    DS1R: [end_arc_start_ds_ipa.e, end_ds_start_straight_ipa.e]
+    ARC12: [end_ds_start_arc_ipb.e, end_arc_start_ds_ipa.e]
+    DS2L: [end_straight_start_ds_ipb.e, end_ds_start_arc_ipb.e]
+    DS2R: [end_arc_start_ds_ipb.e, end_ds_start_straight_ipb.e]
+    ARC23: [end_ds_start_arc_ipd.e, end_arc_start_ds_ipb.e]
+    DS3L: [end_straight_start_ds_ipd.e, end_ds_start_arc_ipd.e]
+    DS3R: [end_arc_start_ds_ipd.e, end_ds_start_straight_ipd.e]
+    ARC34: [end_ds_start_arc_ipf.e, end_arc_start_ds_ipd.e]
+    DS4L: [end_straight_start_ds_ipf.e, end_ds_start_arc_ipf.e]
+    DS4R: [end_arc_start_ds_ipf.e, end_ds_start_straight_ipf.e]
+    ARC45: [end_ds_start_arc_ipg.e, end_arc_start_ds_ipf.e]
+    DS5L: [end_straight_start_ds_ipg.e, end_ds_start_arc_ipg.e]
+    DS5R: [end_arc_start_ds_ipg.e, end_ds_start_straight_ipg.e]
+    ARC56: [end_ds_start_arc_iph.e, end_arc_start_ds_ipg.e]
+    DS6L: [end_straight_start_ds_iph.e, end_ds_start_arc_iph.e]
+    DS6R: [end_arc_start_ds_iph.e, end_ds_start_straight_iph.e]
+    ARC67: [end_ds_start_arc_ipj.e, end_arc_start_ds_iph.e]
+    DS7L: [end_straight_start_ds_ipj.e, end_ds_start_arc_ipj.e]
+    DS7R: [end_arc_start_ds_ipj.e, end_ds_start_straight_ipj.e]
+    ARC78: [end_ds_start_arc_ipl.e, end_arc_start_ds_ipj.e]
+    DS8L: [end_straight_start_ds_ipl.e, end_ds_start_arc_ipl.e]
+    DS8R: [end_arc_start_ds_ipl.e, end_ds_start_straight_ipl.e]
+    ARC81: [end_ds_start_arc_ipa.e, end_arc_start_ds_ipl.e]
+    DS1L: [end_straight_start_ds_ipa.e, end_ds_start_arc_ipa.e]

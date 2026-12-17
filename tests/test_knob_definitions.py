@@ -98,20 +98,6 @@ def test_overlapping_target_specifications_leave_line_unmodified(line):
     assert line['qf'].k1 == .3
 
 
-def test_weighted_independent_trim_stays_outside_nonlinear_ramp(temp_context_default_func):
-    line = xt.Line(elements={'s': xt.Sextupole(length=1., k2=1.)})
-    ramp = dict(knobs=[dict(knob_name='ramp')])
-    command = dict(knob_name='trim', targets=[dict(elements='s', weight=dict(name='w', value=2.))])
-    knobs.install_nonlinear_switch(line, ramp)
-    knobs.install_knob(line, command, switch='gate')
-    line['trim'], line['w'], line['ramp'] = .03, 3., 0.
-    knobs.install_nonlinear_switch(line, ramp)
-    knobs.install_knob(line, command, switch='gate')
-    assert line['s'].k2 == pytest.approx(.09)
-    line['ramp'] = .5
-    assert line['s'].k2 == pytest.approx(.59)
-
-
 def test_group_cannot_specify_two_lists_of_trims(line):
     group = dict(knob_weights=[dict(knob_name='trim_f', targets=[dict(variables='kf')])],
                  knobs=[dict(knob_name='trim_d', targets=[dict(variables='kd')])])
@@ -120,8 +106,8 @@ def test_group_cannot_specify_two_lists_of_trims(line):
     assert 'trim_f' not in line.vars and 'trim_d' not in line.vars
 
 
-def test_nonlinear_command_cannot_also_gate_a_ring_group(line):
-    recipe = dict(NONLINEAR=dict(knobs=[dict(knob_name='shared')]),
+def test_custom_command_cannot_also_gate_a_ring_group(line):
+    recipe = dict(CUSTOM=dict(knobs=[dict(knob_name='shared', targets=[dict(variables='kd')])]),
                   TUNE=dict(switch='shared', knobs=[dict(knob_name='trim', targets=[dict(variables='kf')])]))
     with pytest.raises(ValueError, match='shared'):
         knobs.install_lattice_knobs(line, recipe)
@@ -129,7 +115,6 @@ def test_nonlinear_command_cannot_also_gate_a_ring_group(line):
 
 
 @pytest.mark.parametrize('section,install', [
-    ('NONLINEAR', knobs.install_nonlinear_switch),
     ('ORBIT', knobs.install_orbit_knobs),
     ('OPTICS', knobs.install_optics_knobs),
     ('COUPLING', knobs.install_coupling_knobs),

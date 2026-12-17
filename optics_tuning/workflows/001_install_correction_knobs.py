@@ -1,6 +1,6 @@
 """Save the optics workflow input using knobs already installed in preparation.
 
-The input must already contain all correction knobs and the nonlinear switch.
+The input must already contain all correction knobs used by the workflow.
 This legacy entry only completes the switch record and saves the line for 002.
 No knob installation or correction is performed here.
 """

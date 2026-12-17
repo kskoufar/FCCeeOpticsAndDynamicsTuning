@@ -31,7 +31,7 @@ def make_model(use_model_recipe=False):
     definitions = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01))
     if use_model_recipe:
         path = Path(__file__).resolve().parents[1] / (
-            'model_definitions/LCC_107.0.3/z/errors/fccee_z_errors.yaml')
+            'model_definitions/LCC_108.4.0/z/errors/fccee_z_errors.yaml')
         recipe = read_yaml(path)
         definitions['BPM_READOUT_ERRORS'] = recipe['BPM_READOUT_ERRORS']
     return line, mapping, definitions
@@ -150,7 +150,7 @@ def test_bpm_controls_parent_motion_later_additions_and_native_reload(tmp_path):
     assert errors.get_bpm_alignment(loaded) == errors.get_bpm_alignment(line)
     loaded['on_error_bpm'] = line['on_error_bpm'] = .2
     assert errors.get_bpm_alignment(loaded) == errors.get_bpm_alignment(line)
-    for switch in STATIC_ERROR_FAMILY_SWITCHES:
+    for switch in (*STATIC_ERROR_FAMILY_SWITCHES, 'on_error_girder'):
         loaded[switch] = 0.
     assert errors.get_bpm_alignment(loaded)['bpm_arc'] == dict(shift_x=0., shift_y=0., rot_s_rad=0.)
 
@@ -169,7 +169,7 @@ def test_empty_and_unmatched_bpm_sources_are_skipped(entries):
 
 @pytest.mark.parametrize('excluded_name', ['bpm_qd1a.0', 'qd1a.0'])
 def test_bpm_exclusions_match_the_bpm_or_its_parent(model_input, excluded_name):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     original = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     definitions = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01),
                        BPM_READOUT_ERRORS=original['BPM_READOUT_ERRORS'],

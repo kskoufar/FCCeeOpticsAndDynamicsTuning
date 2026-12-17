@@ -9,7 +9,6 @@ The correction conventions originate in fccee_xsuite_tuning at revision 4a86f2c.
 from collections import Counter
 from copy import deepcopy
 from functools import reduce
-from graphlib import TopologicalSorter
 from math import isclose, isfinite
 from numbers import Integral, Real
 from operator import mul
@@ -19,9 +18,9 @@ import xtrack as xt
 from xdeps.refs import AddExpr, BaseRef, MulExpr, NegExpr, SubExpr, TruedivExpr
 
 if __package__:
-    from .circuits_and_families import _capture_field_expression, main_field, remember_main_field
+    from .circuits_and_families import main_field
 else:
-    from circuits_and_families import _capture_field_expression, main_field, remember_main_field
+    from circuits_and_families import main_field
 
 
 SEXTUPOLE_FAMILY_KNOBS = ('ksf1', 'ksf2', 'ksd1', 'ksd2')
@@ -62,8 +61,6 @@ def install_knob(line, definition, *, switch=None, type='additive', check_only=F
             role = 'family_strength'
         elif type == 'scale':
             role = 'strength_scale'
-        elif 'nonlinear' in saved.get('switches', {}):
-            role = 'independent_field'
         else:
             role = 'lattice_field'
         for target, command, sign in _custom_knob_targets(line, specification, name):
@@ -113,14 +110,60 @@ def install_custom_knobs(line, groups, *, check_only=False):
     return names
 
 
-def install_knobs(line, definitions, *, tune_type='additive', chromaticity_type='additive'):
+def _beam_for_line(line):
+    """Return the FCC-ee beam key for the line's reference particle."""
+    return {1: 'p', -1: 'e'}[line.particle_ref.q0]
+
+
+def install_correction_knobs(line, knob_definitions, *, tune_type='additive', chromaticity_type='additive'):
+    """Install ring, IP and optional custom knobs. Return the tune and chromaticity names."""
+    beam = _beam_for_line(line)
+
+    # Ring correction
+    install_second_order_chrom_knobs(line, knob_definitions.get('SECOND_ORDER_CHROMATICITY'), beam=beam)
+    install_orbit_knobs(line, knob_definitions.get('ORBIT'))
+    install_optics_knobs(line, knob_definitions.get('OPTICS'))
+    install_coupling_knobs(line, knob_definitions.get('COUPLING'))
+
+    # IP dispersion and slope. Pass ip='ipd' to any IP installer to select only IPD.
+    install_ip_dy_knob(line, knob_definitions.get('IP_DY'))
+    install_ip_dpy_knob(line, knob_definitions.get('IP_DPY'))
+
+    # IP coupling. Each YAML group defines both the real and imaginary knobs.
+    f1001_definition = knob_definitions.get('IP_F1001')
+    install_ip_f1001_real_knob(line, f1001_definition)
+    install_ip_f1001_imag_knob(line, f1001_definition)
+
+    f1010_definition = knob_definitions.get('IP_F1010')
+    install_ip_f1010_real_knob(line, f1010_definition)
+    install_ip_f1010_imag_knob(line, f1010_definition)
+
+    # Horizontal and vertical waists
+    waist_definition = knob_definitions.get('IP_WAIST')
+    install_ip_ax_knob(line, waist_definition)
+    install_ip_ay_knob(line, waist_definition)
+
+    # Tune and chromaticity
+    tune_knobs = install_tune_knobs(line, knob_definitions.get('TUNE'), type=tune_type, beam=beam)
+    chromaticity_knobs = install_chromaticity_knobs(
+        line, knob_definitions.get('CHROMATICITY'), type=chromaticity_type, beam=beam)
+
+    if knob_definitions.get('CUSTOM') is not None:
+        install_custom_knobs(line, knob_definitions)
+
+    return tune_knobs, chromaticity_knobs
+
+
+def install_knobs(line, definitions, *, tune_type='additive', chromaticity_type='additive', beam=None):
     """Install the supplied groups: a one-command recipe and a full recipe use the same format.
 
     Return installed command names by group. Only the groups present in definitions are run.
+    Pass beam='p' or 'e' when a family name contains {beam}.
     In additive mode tune and chromaticity commands start at zero; in scale mode they start at one.
     """
-    groups = check_lattice_knobs(line, definitions, tune_type=tune_type, chromaticity_type=chromaticity_type)
-    return _run_lattice_installers(line, groups, tune_type, chromaticity_type, check_only=False)
+    groups = check_lattice_knobs(line, definitions, tune_type=tune_type, chromaticity_type=chromaticity_type,
+                                 beam=beam)
+    return _run_lattice_installers(line, groups, tune_type, chromaticity_type, beam=beam, check_only=False)
 
 
 install_lattice_knobs = install_knobs
@@ -135,7 +178,7 @@ def _apply_strength_knob(line, target, name, mode, switch, coefficient):
     target._set_to_expr(strength + term if mode == 'additive' else strength * term)
 
 
-def _run_lattice_installers(line, groups, tune_type, chromaticity_type, *, check_only):
+def _run_lattice_installers(line, groups, tune_type, chromaticity_type, *, beam, check_only):
     """Run only the requested sections, in lattice preparation order."""
     installers = {
         'SECOND_ORDER_CHROMATICITY': (install_second_order_chrom_knobs,),
@@ -149,7 +192,6 @@ def _run_lattice_installers(line, groups, tune_type, chromaticity_type, *, check
         'IP_WAIST': (install_ip_ax_knob, install_ip_ay_knob),
         'TUNE': (install_tune_knobs,),
         'CHROMATICITY': (install_chromaticity_knobs,),
-        'NONLINEAR': (install_nonlinear_switch,),
     }
     if check_only:
         unknown = groups.keys() - installers.keys() - {'CUSTOM'}
@@ -157,42 +199,93 @@ def _run_lattice_installers(line, groups, tune_type, chromaticity_type, *, check
             raise ValueError(f'Unknown knob group: {", ".join(sorted(unknown))}')
 
     installed = {}
-    modes = {'TUNE': tune_type, 'CHROMATICITY': chromaticity_type}
+    options = {'SECOND_ORDER_CHROMATICITY': dict(beam=beam),
+               'TUNE': dict(type=tune_type, beam=beam),
+               'CHROMATICITY': dict(type=chromaticity_type, beam=beam)}
     for section, functions in installers.items():
         definition = groups.get(section)
         if definition is None:
             continue
-        options = {'type': modes[section]} if section in modes else {}
         for install in functions:
-            names = install(line, definition, check_only=check_only, **options)
-            if section != 'NONLINEAR':  # The ramp returns magnet names, not knob names.
-                installed.setdefault(section.lower(), []).extend(names)
+            names = install(line, definition, check_only=check_only, **options.get(section, {}))
+            installed.setdefault(section.lower(), []).extend(names)
     if groups.get('CUSTOM') is not None:
         installed['custom'] = install_custom_knobs(line, groups, check_only=check_only)
     return installed
 
 
-def check_lattice_knobs(line, definitions, *, tune_type='additive', chromaticity_type='additive'):
+def check_lattice_knobs(line, definitions, *, tune_type='additive', chromaticity_type='additive', beam=None):
     """Check all supplied groups before batch installation and return the selected groups."""
     definitions = definitions or {}
-    requested = _run_lattice_installers(line, definitions, tune_type, chromaticity_type, check_only=True)
     groups = {name: block for name, block in definitions.items() if block is not None}
+    for section in ('IP_DY', 'IP_DPY', 'IP_F1001', 'IP_F1010', 'IP_WAIST'):
+        if section in groups:
+            groups[section] = _ip_group_for_line(line, groups[section])
+    requested = _run_lattice_installers(line, groups, tune_type, chromaticity_type, beam=beam, check_only=True)
     names = [name for group in requested.values() for name in group]
     # A group switch can serve many commands. Weight names belong to their command.
     saved = line.metadata.get('correction_knobs', {}).get('switches', {})
-    switches = {switch for role, switch in saved.items() if role != 'nonlinear' or 'NONLINEAR' not in groups}
+    switches = set(saved.values())
     for section, group in groups.items():
         switches.add(group.get('switch'))
         for command in group['knobs']:
-            if section == 'NONLINEAR':
-                names.append(command['knob_name'])
             weights = {target['weight']['name'] for target in command.get('targets', ())
                        if 'weight' in target}
             names.extend(weights)
+            if section == 'IP_WAIST' and command['component'] == 'ax':
+                names.extend(w + '_quadratic' for w in weights)
     duplicates = [name for name, count in Counter(names).items() if count > 1 or name in switches]
     if duplicates:
         raise ValueError(f'Knob, weight or switch names used more than once: {duplicates}')
     return groups
+
+
+def _installed_correction_commands(records):
+    """Yield each recorded correction command, its group switch and its additive or scale mode."""
+    switches = records.get('switches', {})
+    for group, record in records.items():
+        if group == 'orbit':
+            for plane in ('x', 'y'):
+                for name in record.get(plane, {}).get('knobs', ()):
+                    yield name, switches.get(group), 'additive'
+        elif group == 'custom':
+            for name, command in record.items():
+                yield name, command['switch'], command['type']
+        elif isinstance(record, dict):
+            for name in record.get('knobs', ()):
+                # IP switches are recorded by command; ring switches are recorded by group.
+                yield name, switches.get(name, switches.get(group)), record.get('type', 'additive')
+
+
+def disable_correction_knobs(line):
+    """Turn off additive correction switches, keeping their commands and calibration weights.
+
+    A switchless additive command goes to zero. Scale commands and their switches go to one
+    to recover the underlying magnet strength.
+    """
+    commands = list(_installed_correction_commands(line.metadata.get('correction_knobs', {})))
+    scale_switches = {switch for _, switch, mode in commands if mode == 'scale'}
+    settings = {}
+    for name, switch, mode in commands:
+        if switch is not None:
+            settings[switch] = 1. if switch in scale_switches else 0.
+        if switch is None or switch in scale_switches:
+            settings[name] = 1. if mode == 'scale' else 0.
+    if settings:
+        line.set(settings)
+
+
+def match_tune_and_chroma(line, targets, tune_knobs, chromaticity_knobs):
+    """Match tunes and chromaticities, compensate radiation loss and return the 6D Twiss."""
+    from shared.lattice_tools import match_tune_chroma, print_match_results
+
+    match_tune_chroma(line, targets, tune_knobs, chromaticity_knobs)
+    line.compensate_radiation_energy_loss()
+
+    tw_matched = line.twiss(method='6d', radiation_analysis=True, radiation_integrals=True)
+    print_match_results(tw_matched, targets)
+    record_matched_settings(line)
+    return tw_matched
 
 
 def record_matched_settings(line):
@@ -276,7 +369,7 @@ def _other_factor(expression, factor):
 
 
 def _is_study_scale(line, target, term):
-    """Recognize a later tune, chromaticity or nonlinear multiplier on this same strength."""
+    """Recognize a later tune or chromaticity multiplier on this same strength."""
     records = line.metadata['correction_knobs']
     switches = records.get('switches', {})
     family = target._key
@@ -287,12 +380,6 @@ def _is_study_scale(line, target, term):
                 names = entry.get('knob_by_family') or dict(zip(entry['family_knobs'], entry['knobs'], strict=True))
                 coefficient = entry.get('coefficients', {}).get(str(target), (1, None))
                 return term == _command_term(line, names[family], 'scale', switches.get(group), coefficient)
-    master = switches.get('nonlinear')
-    if master is not None and term == line.ref[master]:
-        owner = target._owner._owner if isinstance(target._key, Integral) else target._owner
-        magnet = owner._key
-        if magnet in records.get('nonlinear_magnets', ()):
-            return any(ref == target for _, _, ref in _nonlinear_fields(line, magnet, line.get(magnet)))
     return False
 
 
@@ -311,7 +398,7 @@ def _command_term(line, name, mode, switch, coefficient=(1, None)):
     return command if switch is None else line.ref[switch] * command
 
 
-def _custom_layers(line, target, keep=None, *, for_ramp=False):
+def _custom_layers(line, target, keep=None):
     """Read the original expression under verified custom trims on this exact strength."""
     expr = target._expr
     records = line.metadata.get('correction_knobs', {}).get('custom', {})
@@ -337,12 +424,6 @@ def _custom_layers(line, target, keep=None, *, for_ramp=False):
             break
         if name == keep:
             break
-        if for_ramp and record['type'] == 'additive':
-            targets = record['targets']
-            role = targets.get(str(target)) if isinstance(targets, dict) else None
-            if role == 'lattice_field' or (role is None and
-                    'nonlinear' not in line.metadata['correction_knobs'].get('switches', {})):
-                break  # This study offset belongs to the lattice strength inside the ramp.
         operation = type(expr)
         if operation != (AddExpr if record['type'] == 'additive' else MulExpr):
             break
@@ -360,18 +441,11 @@ def _with_custom_layers(strength, layers):
     return strength
 
 
-def _has_additive_knob(target, knob, *factors, common_ramp=None, expression=None):
+def _has_additive_knob(target, knob, *factors, expression=None):
     """Recognize one independent additive trim, including its sign and switch."""
     if expression is None:
         expression = target._expr
-    # A source lattice can store ramp * (base + knob) or ramp * base + ramp * knob.
-    if common_ramp is not None:
-        base = _other_factor(expression, common_ramp)
-        if base is None:
-            factors = (*factors, common_ramp)
-        else:
-            expression = base
-    if _depends_on(common_ramp, knob) or any(_depends_on(factor, knob) for factor in factors):
+    if any(_depends_on(factor, knob) for factor in factors):
         raise ValueError(f'{knob} also controls a multiplier of its own trim on {target}')
     scale, variables = _product((knob, *factors))
     found = False
@@ -570,7 +644,7 @@ def _element_strength_refs(line, name, knob, field, fitted_sextupoles):
                             and _depends_on(clean._expr, line.ref[knob])):
                         return [clean]  # Reuse a connection installed before the errors.
                 raise ValueError(f'{name} has a saved main field; target its lattice variable '
-                                 'or install this knob before preparing errors and the nonlinear ramp')
+                                 'or install this knob before preparing errors')
     if attr == 'k0' and isinstance(value, str) and value == 'from_h':
         return [target]  # The connector writes k0 using the live curvature as its original field.
     if not isinstance(value, Real) or isinstance(value, Integral):
@@ -633,380 +707,6 @@ def _family_definition(families, suffix):
     """Name each command after its lattice family and correction group."""
     return dict(switch=f'on_{suffix}_corr', knobs=[
         dict(knob_name=f'{family}_{suffix}_corr', targets=[dict(variables=family)]) for family in families])
-
-
-def _nonlinear_fields(line, name, element):
-    """Yield the normal and skew nonlinear strength fields eligible for the ramp on this magnet."""
-    ref = line.ref[name]
-    for field in ('k2', 'k2s', 'k3', 'k3s'):
-        if field in element._xofields:
-            yield field, None, getattr(ref, field)
-    fields = ['knl', 'ksl']
-    # Relative errors already follow a sextupole or higher main excitation.
-    nonlinear_main = isinstance(element, (xt.Sextupole, xt.Octupole))
-    if isinstance(element, xt.Multipole):
-        nonlinear_main = element.main_order >= 2
-    if not nonlinear_main:
-        fields += ['knl_rel', 'ksl_rel']
-    for field in fields:
-        values = getattr(element, field, ())
-        for order in range(2, len(values)):
-            target = getattr(ref, field)[order]
-            if values[order] != 0 or target._expr is not None:
-                yield field, order, target
-
-
-def _ramp_strength(target, expression, switch, sources, independent, family=None):
-    """Ramp independent lattice terms once. A term reading a ramped strength follows it."""
-    if expression is None:
-        return target._value * switch, True
-    to_ramp, keep = [], []
-    uses_ramp = False
-    changed = False
-    for sign, term in _terms(expression):
-        deps = set(_dependencies(term))
-        if deps.intersection(independent):
-            keep.append((sign, term))
-            continue
-        # Some imported errors read the raw family directly instead of the host's k2 or k3.
-        if family and not deps.isdisjoint(family):
-            connected = _capture_field_expression(term, family)
-            if connected is not term:
-                term = connected
-                deps = set(_dependencies(term))
-                changed = True
-        follows_strength = not deps.isdisjoint(sources)
-        if switch in deps:
-            factors = list(_factors(term))
-            direct = factors.count(switch)
-            if direct == 1 and follows_strength:
-                # An earlier installer put an extra master on a live field.
-                factors.remove(switch)
-                original = reduce(mul, factors) if factors else 1.
-                replacement, _ = _ramp_strength(target, original, switch, sources, independent)
-                term = original if replacement is None else replacement
-                changed = True
-            elif direct or not follows_strength:
-                has_one_factor = direct == 1 and all(f == switch or not _depends_on(f, switch) for f in factors)
-                if not has_one_factor:
-                    raise ValueError(f'Cannot verify a single {switch._key} factor in {target}')
-        elif not follows_strength:
-            to_ramp.append((sign, term))
-            continue
-        uses_ramp = True
-        keep.append((sign, term))
-
-    if not keep:
-        return expression * switch, True
-    if not any(term != 0 for _, term in to_ramp) and not changed:
-        return None, uses_ramp
-    if len(keep) == 1:
-        sign, term = keep[0]
-        strength = term if sign == 1 else -term
-    else:
-        strength = sum(sign * term for sign, term in keep)
-    if to_ramp:
-        strength = strength + sum(sign * term for sign, term in to_ramp) * switch
-    return strength, True
-
-
-def _shared_family_excitations(line, fields, main_targets, switch):
-    """Share an effective excitation between a family's magnets and their field expressions."""
-    families, by_magnet = {}, {}
-    for target in main_targets:
-        name, source, _, _ = fields[target]
-        if getattr(source, '_owner', None) != line.env._xdeps_vref:
-            continue
-        base = _other_factor(source._expr, switch)
-        if getattr(base, '_owner', None) == line.env._xdeps_vref and source._key == f'{base._key}_{switch._key}':
-            by_magnet.setdefault(name, {})[base] = source
-            continue
-        if any(ref in fields or ref == switch for ref in _dependencies(source)):
-            continue  # This family already follows an excitation in the plan.
-        effective = f'{source._key}_{switch._key}'
-        _check_variable_names(line, [effective])
-        if effective in line.vars and line.ref[effective]._expr != source * switch:
-            raise ValueError(f'{effective} already exists with a different excitation')
-        families[source] = line.env._xdeps_vref[effective]
-        by_magnet.setdefault(name, {})[source] = families[source]
-    return families, by_magnet
-
-
-def _recorded_field_trims(line, records):
-    """Look up independent additive trims by their exact Xsuite field reference."""
-    trims = {}
-    switches = records.get('switches', {})
-    for group, record in records.items():
-        if not isinstance(record, dict):
-            continue
-        # Older prepared lines already record each octupole knob's quadrupoles.
-        if group == 'second_order_chrom' and 'role' not in record:
-            record = dict(record, role='independent_field', field='knl[3]', per_length=True)
-        if record.get('role') != 'independent_field':
-            continue
-        members = record.get('element_groups', record.get('quadrupole_groups'))
-        if members is None:
-            continue
-        gate = switches.get(group, SWITCH if group == 'second_order_chrom' else None)
-        for knob, magnets in zip(record['knobs'], members, strict=True):
-            for magnet in magnets:
-                target = f"{line.ref[magnet]}.{record['field']}"
-                sign, weight = record.get('coefficients', {}).get(target, (1, None))
-                trims.setdefault(target, []).append((knob, gate, record.get('per_length', False), sign, weight))
-    for knob, record in records.get('custom', {}).items():
-        if isinstance(record['targets'], dict):
-            for target, role in record['targets'].items():
-                if role == 'independent_field':
-                    sign, weight = record.get('coefficients', {}).get(target, (1, None))
-                    trims.setdefault(target, []).append((knob, record['switch'], False, sign, weight))
-    return trims
-
-
-def _only_orbit_kicks(line, name, controls):
-    """Recognize a zero-design multipole whose only fields are registered steering kicks."""
-    for field in ('knl', 'ksl'):
-        strengths = getattr(line[name], field)
-        refs = getattr(line.ref[name], field)
-        for order, value in enumerate(strengths):
-            expr = refs[order]._expr
-            if expr is None and value == 0.:
-                continue
-            knob = controls.get(field)
-            if order != 0 or knob is None or knob not in line.vars or expr is None:
-                return False
-            kick = line.ref[knob]
-            if any(term != 0. and not _depends_on(term, kick) for _, term in _terms(expr)):
-                return False
-    return True
-
-
-def _nonlinear_inputs(line, records, switch):
-    """Find eligible magnet strengths and the independent correction terms on each one."""
-    field_trims = _recorded_field_trims(line, records)
-    # Installed coil fits capture the sextupole's main excitation when connected.
-    coil = {}
-    for key in ('sextupole_trim_errors', 'corrector_induced_fields'):
-        for model in line.metadata.get('tuning_errors', {}).get(key, []):
-            for row in model['elements']:
-                coil[row['element_name']] = row
-
-    table = line.get_table()
-    parents = dict(zip(table.env_name, table.parent_name))
-    names = dict.fromkeys(parents[name] or name for name in line.element_names
-                          if not isinstance(line.element_dict[name], xt.Replica))
-    strength_fields = {'k2', 'k2s', 'k3', 'k3s', 'knl', 'ksl'}
-    saved_fields = line.metadata.get('nominal_fields', {})
-    # A lost nominal-field record cannot be recovered from a partially ramped magnet.
-    nominal_variables = {key for key in line.vars.keys() if key.startswith('nominal_field_')}
-    fields = {}
-    nominal = []
-    main_targets = set()
-    for name in names:
-        element = line.element_dict[name]
-        if strength_fields.isdisjoint(element._xofields):
-            continue
-        if nominal_variables and isinstance(element, xt.Multipole) and name not in saved_fields:
-            for field in ('knl', 'ksl'):
-                for order in range(len(getattr(element, field))):
-                    variable = f'nominal_field_{name}_{field}_{order}'
-                    if variable in nominal_variables:
-                        raise ValueError(f'{name}: {variable} exists without its saved nominal-field record')
-        nominal.append(name)
-        multipole_main = None
-        if isinstance(element, xt.Multipole):
-            main = main_field(line, name)
-            if main and main['order'] >= 2:
-                multipole_main = ('ksl' if main['is_skew'] else 'knl', main['order'])
-        for field, order, target in _nonlinear_fields(line, name, element):
-            if _depends_on(switch._expr, target):
-                raise ValueError(f'{switch._key} depends on the strength it would control: {target}')
-            expression, layers = _custom_layers(line, target, for_ramp=True)
-            if layers and expression == 0:
-                continue  # Only independent study controls drive this field.
-            independent = []
-            for knob_name, gate, per_length, sign, weight in field_trims.get(str(target), ()):
-                knob = line.ref[knob_name]
-                if any(_depends_on(term, knob) for _, term in layers):
-                    continue  # This outer study trim is reapplied after the ramp.
-                factor = element.length if per_length else 1.
-                if not _has_additive_knob(target, knob, _switch_factor(line, gate), factor * sign,
-                                          _weight_factor(line, weight), expression=expression):
-                    raise ValueError(f'{target}: missing recorded trim {knob_name}')
-                independent.append(knob)
-            if field == 'ksl' and order == 3 and 'a4' in coil.get(name, {}):
-                variable = coil[name]['a4']
-                if variable not in line.vars:
-                    raise ValueError(f'{name}: missing saved coil coefficient {variable}')
-                independent.append(line.ref[variable])
-            fields[target] = (name, expression, layers, independent)
-            if field in ('k2', 'k2s', 'k3', 'k3s') or (field, order) == multipole_main:
-                main_targets.add(target)
-        # Older coil models used their excitation variable to drive the host itself.
-        if 'excitation' in coil.get(name, {}):
-            source = line.ref[coil[name]['excitation']]
-            if _depends_on(line.ref[name].k2._expr, source):
-                fields[source] = (name, source._expr, [], [])
-                main_targets.add(source)
-
-    # A generic Multipole keeps its clean main separately because errors share its knl/ksl arrays.
-    live_sources = {}
-    for name in nominal:
-        saved = saved_fields.get(name, {})
-        if saved.get('live_component'):
-            live = line.ref[saved['live_component']]
-            clean = line.ref[saved['components'][saved['live_component_key']]]
-            expr = live._expr
-            if expr == clean and clean._expr is not None:
-                expr = clean._expr
-            fields[live] = (name, expr, [], [])
-            live_sources[live] = clean
-
-    return fields, main_targets, live_sources, nominal, coil
-
-
-def _clean_ramp_input(clean, switch, ramped):
-    """Keep a nominal variable editable, expanding its formula if it already reads a ramped field."""
-    deps = set(_dependencies(clean._expr))
-    if switch in deps or not deps.isdisjoint(ramped):
-        return clean._expr
-    return clean
-
-
-def _plan_nonlinear_fields(line, fields, main_targets, live_sources, coil, switch):
-    """Plan upstream excitations first, so dependent harmonics inherit their ramp."""
-    families, by_magnet = _shared_family_excitations(line, fields, main_targets, switch)
-    # Plan in dependency order so a field can follow another magnet anywhere in the ring.
-    graph = TopologicalSorter()
-    for target, (_, expr, _, _) in fields.items():
-        graph.add(target, *(ref for ref in _dependencies(expr) if ref in fields))
-    # A prepared family can already supply its ramp through an intermediate variable.
-    ramped = set(families.values())
-    # Added errors can turn a bare family reference into a sum on a prepared magnet.
-    suffix = '_' + switch._key
-    for key in line.vars.keys():
-        if key.endswith(suffix):
-            source = _other_factor(line.ref[key]._expr, switch)
-            if getattr(source, '_key', None) == key.removesuffix(suffix):
-                ramped.add(line.ref[key])
-    for target in main_targets:
-        source = fields[target][1]
-        if getattr(source, '_owner', None) == line.env._xdeps_vref:
-            base = _other_factor(source._expr, switch)
-            if base is not None and not _depends_on(base, switch):
-                ramped.add(source)
-    controlled_names = set()
-    pending = {}
-    for target in graph.static_order():
-        name, expression, layers, independent = fields[target]
-        if target in live_sources:
-            clean = live_sources[target]
-            if target._expr == clean:
-                expression = _clean_ramp_input(clean, switch, ramped)
-        if target in main_targets and expression in families:
-            strength, uses_ramp = families[expression], True
-        else:
-            family = by_magnet.get(name) if target not in main_targets else None
-            strength, uses_ramp = _ramp_strength(target, expression, switch, ramped, independent, family)
-        if strength is not None:
-            if (name in coil and 'excitation' not in coil[name] and target == line.ref[name].k2):
-                raise ValueError(f'{name}: existing skew-trim coil fit was installed before '
-                                 'the full nonlinear ramp; its excitation must be reviewed')
-            pending[target] = _with_custom_layers(strength, layers)
-        if uses_ramp:
-            ramped.add(target)
-            controlled_names.add(name)
-    # A calibrated coil uses exactly the new host excitation, including its local trims.
-    for name, row in coil.items():
-        k2 = line.ref[name].k2
-        if 'excitation' in row and k2 in pending:
-            source = line.ref[row['excitation']]
-            if source not in fields:
-                pending[source] = pending[k2]
-
-    # Dipole and quadrupole terms only change if the lattice explicitly ties them to the host family.
-    for name, family in by_magnet.items():
-        for field in ('knl', 'ksl'):
-            array = getattr(line.ref[name], field)
-            for order in range(min(2, len(getattr(line.get(name), field, ())))):
-                expr = array[order]._expr
-                if expr is not None and not _depends_on(expr, switch):
-                    connected = _capture_field_expression(expr, family)
-                    if connected is not expr:
-                        pending[array[order]] = connected
-    return families, pending, ramped, controlled_names
-
-
-def _save_nonlinear_main_fields(line, records, nominal, switch, pending, ramped):
-    """Keep clean reference strengths for relative errors before connecting any new fields."""
-    saved_fields = line.metadata.get('nominal_fields', {})
-    if saved_fields and any(name not in saved_fields for name in nominal):
-        line.metadata['nominal_fields'] = saved_fields.copy()
-    orbit_fields = {}
-    for plane, field in (('x', 'knl'), ('y', 'ksl')):
-        steering = records.get('orbit', {}).get(plane, {})
-        for name, knob in _local_members(steering, 'correctors').items():
-            orbit_fields.setdefault(name, {})[field] = knob
-    for name in nominal:
-        if name not in saved_fields and main_field(line, name) is not None:
-            if name in orbit_fields and isinstance(line.element_dict[name], xt.Multipole):
-                if _only_orbit_kicks(line, name, orbit_fields[name]):
-                    continue
-            record = remember_main_field(line, name)
-            if record and record.get('live_component'):
-                live = line.ref[record['live_component']]
-                clean = live._expr
-                expr = _clean_ramp_input(clean, switch, ramped)
-                strength, _ = _ramp_strength(live, expr, switch, ramped, ())
-                pending[live] = expr if strength is None else strength
-
-
-def install_nonlinear_switch(line, definition=_DEFAULT_DEFINITION, *, check_only=False):
-    """Ramp lattice fields of sextupole order and higher. Return the controlled magnets.
-
-    The master starts at one. Direct family settings stay editable. A field tied to
-    a ramped excitation follows its own formula. Independent correction trims keep
-    their own controls. Run this after installing errors, and again after adding new
-    nonlinear fields. Existing connections and the current setting are preserved.
-    """
-    if definition is None:
-        return _skip_section('NONLINEAR')
-    if definition is _DEFAULT_DEFINITION:
-        definition = dict(knobs=[dict(knob_name='on_nonlinear')])
-    records = line.metadata.get('correction_knobs', {})
-    entries = _group_entries(definition)
-    if len(entries) != 1 or not entries[0].get('knob_name') or 'switch' in definition:
-        raise ValueError('NONLINEAR needs one knob_name for the ramp')
-    name_of_switch = entries[0]['knob_name']
-    _check_variable_names(line, [name_of_switch])
-    # Xdeps can describe a connection before the new variable is installed.
-    switch = line.env._xdeps_vref[name_of_switch]
-    if records.get('switches', {}).get('nonlinear', name_of_switch) != name_of_switch:
-        raise ValueError('The saved nonlinear master uses a different switch')
-    # Older prepared files can have a separate ramp name recorded by the error installer.
-    error_ramp = line.metadata.get('tuning_errors', {}).get('nonlinear_switch')
-    link_error_ramp = error_ramp is not None and error_ramp != name_of_switch
-    if link_error_ramp and line.ref[error_ramp]._expr not in (None, switch):
-        raise ValueError(f'Installed errors already use a separately controlled ramp: {error_ramp}')
-    fields, main_targets, live_sources, nominal, coil = _nonlinear_inputs(line, records, switch)
-    families, pending, ramped, controlled_names = _plan_nonlinear_fields(
-        line, fields, main_targets, live_sources, coil, switch)
-    controlled = [name for name in nominal if name in controlled_names]
-    if check_only:
-        return controlled
-    if name_of_switch not in line.vars:
-        line[name_of_switch] = float(line[error_ramp]) if link_error_ramp else 1.
-    if link_error_ramp and line.ref[error_ramp]._expr is None:
-        line.ref[error_ramp] = switch
-    _save_nonlinear_main_fields(line, records, nominal, switch, pending, ramped)
-    for source, effective in families.items():
-        if effective._key not in line.vars:
-            line[effective._key] = source * switch
-    for target, strength in pending.items():
-        target._set_to_expr(strength)
-    records = _knob_records(line)
-    records['nonlinear_magnets'] = list(dict.fromkeys(records.get('nonlinear_magnets', []) + controlled))
-    records.setdefault('switches', {})['nonlinear'] = name_of_switch
-    return controlled
 
 
 def _needs_magnet_trim(line, name, knob, target, switch, recorded, prefix, sign=1, weight=None):
@@ -1238,7 +938,6 @@ def install_orbit_knobs(line, definition=_DEFAULT_DEFINITION, *, at_all_quads=Fa
     _record_switch(circuits, 'orbit', switch)
     added = circuits.setdefault('added_correctors', [])
     added.extend(name for name in new_correctors if name not in added)
-    print('H/V correctors:', [len(orbit[p]['correctors']) for p in 'xy'])
     return orbit_knobs
 
 
@@ -1326,6 +1025,15 @@ def install_coupling_knobs(line, definition=_DEFAULT_DEFINITION, *, check_only=F
 
 
 # Shared IP switches and calibration state
+
+def _ip_group_for_line(line, group):
+    """Select the IP magnet layout and fitted weights for the reference particle on this line."""
+    entries = group.get('knobs')
+    if isinstance(entries, dict):
+        beam = _beam_for_line(line)
+        return {**group, 'knobs': entries[beam]}
+    return group
+
 
 def _ip_entries(section, ip=None, components=()):
     """Select the requested IP and observable from a knob group's commands."""
@@ -1438,15 +1146,16 @@ def _ip_layout(line, group, knob, positions):
     if ip not in positions or end not in positions or ip == end:
         raise ValueError(f'{ip}: choose an IP and a separate downstream exit on this line')
     targets = knob['targets']
-    if not targets or any('elements' not in t or set(t) - {'elements', 'weight'} for t in targets):
+    allowed = {'elements', 'weight'}
+    if group == 'ip_waist' and knob['component'] == 'ax':
+        allowed.add('quadratic_weight')
+    if not targets or any('elements' not in t or set(t) - allowed for t in targets):
         raise ValueError(f"{knob['knob_name']}: IP targets use elements and an optional weight")
     hosts = [_signed_ip_elements(t) for t in targets]
     magnets = [magnet for host in hosts for magnet in host]
     named = {t['weight']['name']: h for t, h in zip(targets, hosts) if 'weight' in t}
     if group.startswith('ip_vertical_dispersion'):
         expected = [(-1, 1)] * 4
-        if group == _SDM_SLOPE_GROUP:
-            expected = [(-1, 1), (-1, 1), (1,), (1,)]
         if sorted(tuple(sorted(h.values())) for h in hosts) != expected:
             raise ValueError(f'{ip}: expected four skew-trim groups with signs {expected}')
         if len(set(magnets)) != len(magnets) or any(
@@ -1505,12 +1214,19 @@ def _install_ip_controls(line, section, group, ip, components, check_only):
     if (switch is not None and switch in line.vars
             and (switch not in switches.values() or line.ref[switch]._expr is not None)):
         raise ValueError(f'{switch} already exists outside the installed IP switches')
-    names, additions = [], []
+    names, additions, quadratic_terms = [], [], []
     for knob in entries:
         command = knob['knob_name']
         controls = [command, *(_weight_name(t) for t in knob['targets'] if 'weight' in t)]
         layout = _ip_layout(line, group, knob, positions)
         names.extend(controls)
+        if group == 'ip_waist' and layout['plane'] == 'x':
+            for name, magnet, value in _quadratic_waist_weights(knob, layout):
+                names.append(name)
+                if name not in line.vars:  # Also upgrades previously installed linear waist knobs.
+                    quadratic_terms.append((command, magnet, name, value))
+                elif command not in installed or not _depends_on(line.ref[magnet].k1._expr, line.ref[name]):
+                    raise ValueError(f'{name} already exists outside the waist trim on {magnet}')
         if command in installed:
             if (layout != installed[command] or switches.get(command) != switch
                     or any(name not in line.vars for name in controls)
@@ -1521,9 +1237,7 @@ def _install_ip_controls(line, section, group, ip, components, check_only):
                 _check_ip_rdt_connections(line, knob, switch, records)
             continue
         if group.startswith('ip_vertical_dispersion'):
-            old = 'ip_vertical_dispersion_slope_v2' if group == _SDM_SLOPE_GROUP else group + '_v2'
-            old_knobs = records.get(old, {}).get('knobs', {})
-            if any(v['ip'] == knob['match_at'] for v in (*installed.values(), *old_knobs.values())):
+            if any(v['ip'] == knob['match_at'] for v in installed.values()):
                 raise ValueError(f'{command}: a dispersion knob is already installed. Use the source lattice.')
         if any(name in line.vars for name in controls):
             raise ValueError(f'{command} would reuse a control already present on this line. Use the source lattice.')
@@ -1554,6 +1268,11 @@ def _install_ip_controls(line, section, group, ip, components, check_only):
                         field._set_to_expr(base + scale * coefficient * correction)
             _record_switch(records, command, switch)
             records.setdefault(group, {}).setdefault('knobs', {})[command] = layout
+    if not check_only:
+        for command, magnet, name, value in quadratic_terms:
+            line[name] = value
+            trim = _switch_factor(line, switch) * line.ref[name] * line.ref[command]**2
+            line.ref[magnet].k1 += trim / line.ref[magnet].length
     return [knob['knob_name'] for knob in entries]
 
 
@@ -1567,53 +1286,20 @@ def _connect_skew_probe(model, name, elements):
 
 # IP dispersion (dy and dpy)
 
-_SDM_SLOPE_GROUP = 'ip_vertical_dispersion_slope_sdm'
-
-
-def _sdm_slope_definitions():
-    """Return the earlier 107 Z slope calibration: two SDM trims and two signed SDY pairs per IP."""
-    # IP, exit, SDM indices (L/R), SDY indices (L/R), weights (SDM L/R then SDY L/R).
-    layouts = [
-        ('ipa', 'bpm_qd7r.0', (6, 0), (12, 0),
-         (-0.0860099902212, 0.0929484431664, -2.8640803934e-5, -8.87244181893e-6)),
-        ('ipd', 'bpm_qd7r.1', (0, 2), (0, 4),
-         (-0.0860123006112, 0.0929453006709, -2.86408395203e-5, -8.87239781093e-6)),
-        ('ipg', 'bpm_qd7r.2', (2, 4), (4, 8),
-         (-0.0860123325882, 0.0929487618488, -2.86407299193e-5, -8.87243705119e-6)),
-        ('ipj', 'bpm_qd7r.3', (4, 6), (8, 12),
-         (-0.0860148266712, 0.092945379957, -2.86407048612e-5, -8.87238661326e-6)),
-    ]
-    knobs = []
-    for ip, exit_name, (sdm_left, sdm_right), (sdy_left, sdy_right), weights in layouts:
-        hosts = [('sdm_left', f'sdm1l.{sdm_left}'), ('sdm_right', f'sdm1r.{sdm_right}'),
-                 ('sdy_left', {f'sdy2l.{sdy_left}': 1, f'sdy1l.{sdy_left}': -1}),
-                 ('sdy_right', {f'sdy1r.{sdy_right}': 1, f'sdy2r.{sdy_right}': -1})]
-        targets = [dict(elements=elements, weight=dict(name=f'{ip}_dpy_v2_weight_{side}', value=value))
-                   for (side, elements), value in zip(hosts, weights)]
-        knobs.append(dict(knob_name=f'{ip}_dpy_v2_corr', match_at=ip, exit=exit_name, targets=targets))
-    return dict(switch='on_ip_dpy_v2_corr', knobs=knobs)
-
-
 def install_ip_dy_knob(line, definitions, *, ip=None, check_only=False):
     """Install the paired SDY/SFX dy knob from IP_DY, switched off. Omit ip for all listed IPs."""
     if definitions is None:
         return _skip_section('IP_DY')
-    return _install_ip_controls(line, definitions, 'ip_vertical_dispersion', ip, (), check_only)
+    group = _ip_group_for_line(line, definitions)
+    return _install_ip_controls(line, group, 'ip_vertical_dispersion', ip, (), check_only)
 
 
 def install_ip_dpy_knob(line, definitions, *, ip=None, check_only=False):
     """Install the paired SDY/SFX slope knob from IP_DPY, switched off. Omit ip for all listed IPs."""
     if definitions is None:
         return _skip_section('IP_DPY')
-    return _install_ip_controls(line, definitions, 'ip_vertical_dispersion_slope', ip, (), check_only)
-
-
-def install_ip_dpy_knob_v2(line, *, ip=None, check_only=False):
-    """Install the optional 107 Z SDM/SDY slope knob, initially off. Omit ip for all four IPs.
-
-    At IPD use ipd_dpy_v2_corr and on_ip_dpy_v2_corr. The dispersion exit target is bpm_qd7r.1.
-    """
-    return _install_ip_controls(line, _sdm_slope_definitions(), _SDM_SLOPE_GROUP, ip, (), check_only)
+    group = _ip_group_for_line(line, definitions)
+    return _install_ip_controls(line, group, 'ip_vertical_dispersion_slope', ip, (), check_only)
 
 
 def _dispersion_targets(reference, ip, exit_name, quantity, value):
@@ -1625,8 +1311,8 @@ def _dispersion_targets(reference, ip, exit_name, quantity, value):
                          dpy=reference['dpy', exit_name])]
 
 
-def _bipolar_weights(model, names, minus_targets, plus_targets, amplitude, step, optics):
-    """Fit integrated trim shifts from zero at each endpoint and take their central difference."""
+def _bipolar_weights(model, names, minus_targets, plus_targets, amplitude, step, optics, *, quadratic=False):
+    """Fit both signed trim changes. Their difference gives the slope, their mean the quadratic term."""
     zero = dict.fromkeys(names, 0.)
     endpoints = []
     for targets in (minus_targets, plus_targets):
@@ -1635,7 +1321,11 @@ def _bipolar_weights(model, names, minus_targets, plus_targets, amplitude, step,
         endpoints.append({name: float(model[name]) for name in names})
     model.set(zero)
     minus, plus = endpoints
-    return {name: (plus[name] - minus[name]) / (2 * amplitude) for name in names}
+    weights = {name: (plus[name] - minus[name]) / (2 * amplitude) for name in names}
+    if quadratic:
+        for name in names:
+            weights[name + '_quadratic'] = (plus[name] + minus[name]) / (2 * amplitude**2)
+    return weights
 
 
 def _ip_twiss_method(line, method):
@@ -1649,6 +1339,7 @@ def _match_ip_dispersion(line, definitions, quantity, group, ip, amplitude, step
     """Calibrate dispersion shifts on the operating optics with the selected commands off."""
     if not all(isfinite(v) and v > 0 for v in (amplitude, step)):
         raise ValueError('step and amplitude must be finite and positive')
+    definitions = _ip_group_for_line(line, definitions)
     selected = _ip_by_location(definitions, ip)
     probes = {location: _fit_weights(entry) for location, entry in selected.items()}
     if not selected:
@@ -1706,16 +1397,6 @@ def match_ip_dpy_knob(line, definitions, *, ip=None, amplitude=1e-4, step=1e-7, 
                                 ip, amplitude, step, method)
 
 
-def match_ip_dpy_knob_v2(line, *, ip=None, amplitude=1e-4, step=1e-7, method=None):
-    """Fit the optional SDM/SDY knob for a shift in IP dpy, holding IP dy and exit dy/dpy fixed.
-
-    Fit the ±amplitude response around the operating optics, then leave the knob off.
-    Omit ip for all four 107 Z locations.
-    """
-    return _match_ip_dispersion(line, _sdm_slope_definitions(), 'dpy', _SDM_SLOPE_GROUP,
-                                ip, amplitude, step, method)
-
-
 # IP coupling (f1001 and f1010)
 
 RDT_COMPONENTS = ('f1001.real', 'f1001.imag', 'f1010.real', 'f1010.imag')
@@ -1736,7 +1417,8 @@ def _install_ip_rdt(line, definitions, resonance, components, *, ip, check_only)
     """Add the requested RDT commands to the integrated skew strengths [m^-1]."""
     if definitions is None:
         return _skip_section('IP_' + resonance.upper())
-    return _install_ip_controls(line, definitions, 'ip_' + resonance, ip, components, check_only)
+    group = _ip_group_for_line(line, definitions)
+    return _install_ip_controls(line, group, 'ip_' + resonance, ip, components, check_only)
 
 
 def install_ip_f1001_real_knob(line, definitions, *, ip=None, check_only=False):
@@ -1775,18 +1457,6 @@ def _f1001_targets(at, value):
             xt.Target('f1001.imag', at=at, value=value.imag, tol=1e-9)]
 
 
-def match_ip_f1001_knobs(line, definitions, *, ip=None, step=1e-7, method=None):
-    """Fit closed real and imaginary f1001 knobs at the selected IPs using Xsuite match.
-
-    Fit the slopes at ±1e-4 about the current optics, closing the bump at the exit.
-    By default use the line's Twiss method, or 6D with radiation and 4D without it.
-    Return weights by IP. Fitted commands finish at zero; a shared switch stays on for active siblings.
-    """
-    fits = _match_rdt_knobs(line, {'IP_F1001': definitions}, RDT_COMPONENTS[:2],
-                            ip=ip, amplitude=1e-4, step=step, method=method)
-    return {location: fit['weights'] for location, fit in fits.items()}
-
-
 def _coupling_shift_targets(reference, ip, end, components, quantity, shift):
     """Change one RDT component at the IP and hold all selected components at the exit."""
     targets = []
@@ -1797,93 +1467,70 @@ def _coupling_shift_targets(reference, ip, end, components, quantity, shift):
     return targets
 
 
-def _match_rdt_knobs(line, definitions, quantities, *, ip, amplitude, step, method):
-    """Fit each requested RDT shift about the same optics, keeping the bump closed."""
+def _match_rdt_knob(line, definitions, quantity, *, ip, amplitude, step, method):
+    """Fit the selected beam's YAML trim weights for one coupling component at the IP and exit."""
     if not all(isfinite(v) and v > 0 for v in (amplitude, step)):
         raise ValueError('amplitude and step must be finite and positive')
+    resonance, component = quantity.split('.')
+    section = _ip_group_for_line(line, definitions['IP_' + resonance.upper()])
+    entries = _ip_by_location(section, ip, component)
+    if not entries:
+        return {}
+    # Earlier f1001 recipes with fewer trims also used the dispersion correctors when supplied.
+    if (resonance == 'f1001' and {'IP_DY', 'IP_DPY'} <= definitions.keys()
+            and any(len(entry['targets']) != 8 for entry in entries.values())):
+        return _match_ip_setpoints(line, definitions, quantity, ip=ip, amplitude=amplitude, step=step, method=method)
+
     model = line.copy()
     method = _ip_twiss_method(model, method)
     if method == '4d':
         model.configure_radiation(model=None)
     optics = dict(method=method, chrom=False, coupling_edw_teng=True)
-    selected = []
-    exits = None
-    for quantity in quantities:
-        resonance, component = quantity.split('.')
-        section = definitions['IP_' + resonance.upper()]
-        entries = _ip_by_location(section, ip, component)
-        component_exits = {location: k['exit'] for location, k in entries.items()}
-        if exits is not None and component_exits != exits:
-            raise ValueError('The requested coupling knobs need the same IPs and bump exits')
-        exits = component_exits
-        _install_ip_rdt(model, section, resonance, (component,), ip=ip, check_only=False)
-        for location, knob in entries.items():
-            magnets = {name: next(iter(hosts)) for name, hosts in _fit_weights(knob).items()}
-            _reset_ip_shift(model, location, knob['knob_name'], magnets)
-            for name, magnet in magnets.items():
-                _connect_skew_probe(model, name, {magnet: 1})
-            selected.append((location, knob['exit'], quantity, knob['knob_name'], magnets))
-    if not selected:
-        return {}
+    _install_ip_rdt(model, section, resonance, (component,), ip=ip, check_only=False)
+    probes = {location: _fit_weights(entry) for location, entry in entries.items()}
+    for location, entry in entries.items():
+        _reset_ip_shift(model, location, entry['knob_name'], probes[location])
+        for name, hosts in probes[location].items():
+            _connect_skew_probe(model, name, hosts)
     reference = model.twiss(**optics)
     fitted = {}
-    for location, end, quantity, command, magnets in selected:
-        # The earlier QD0A/SCRAB layout controls f1001 alone.
-        components = RDT_COMPONENTS if len(magnets) == 8 else RDT_COMPONENTS[:2]
+    for location, entry in entries.items():
+        end = entry['exit']
+        weight_names = list(probes[location])
+        # Eight independent trims control both complex coupling terms at the IP and exit.
+        components = RDT_COMPONENTS if len(weight_names) == 8 else RDT_COMPONENTS[:2]
         minus = _coupling_shift_targets(reference, location, end, components, quantity, -amplitude)
         plus = _coupling_shift_targets(reference, location, end, components, quantity, amplitude)
-        weights = _bipolar_weights(model, magnets, minus, plus, amplitude, step, optics)
-        fitted.setdefault(location, {'weights': {}})['weights'].update(weights)
+        weights = _bipolar_weights(model, weight_names, minus, plus, amplitude, step, optics)
+        fitted[location] = dict(weights=weights)
 
-    # Publish only after both endpoints of every selected command have converged.
-    for location, _, quantity, command, magnets in selected:
-        resonance, component = quantity.split('.')
-        _install_ip_rdt(line, definitions['IP_' + resonance.upper()], resonance, (component,),
-                        ip=location, check_only=False)
-        _reset_ip_shift(line, location, command, magnets)
-    for fit in fitted.values():
-        line.set(fit['weights'])
+    # Apply the weights after both endpoints converge at every selected IP.
+    _install_ip_rdt(line, section, resonance, (component,), ip=ip, check_only=False)
+    for location, fit in fitted.items():
+        weights = fit['weights']
+        _reset_ip_shift(line, location, entries[location]['knob_name'], weights)
+        line.set(weights)
     return fitted
-
-
-def match_ip_coupling_knobs(line, definitions, *, ip=None, amplitude=1e-4, step=5e-7, method=None):
-    """Calibrate Re/Im of f1001 and f1010 at one IP or at every IP in the recipe.
-
-    Match equal positive and negative shifts about the current study optics.
-    Both complex RDTs retain their reference values at each bump exit. The fitted
-    commands finish at zero. A shared switch stays on for active siblings. Return the named weights by IP.
-    """
-    return _match_rdt_knobs(line, definitions, RDT_COMPONENTS, ip=ip, amplitude=amplitude, step=step, method=method)
-
-
-def _match_f1001_component(line, definitions, q, ip, amplitude, step, method):
-    """Use the eight coupling trims, or the joint dispersion fit for earlier four-trim recipes."""
-    entries = definitions['IP_F1001']
-    selected = _ip_entries(entries, ip, (q.split('.')[1],))
-    if (all(len(entry['targets']) == 8 for entry in selected)
-            or not {'IP_DY', 'IP_DPY'} <= definitions.keys()):
-        return _match_rdt_knobs(line, definitions, (q,), ip=ip, amplitude=amplitude, step=step, method=method)
-    return _match_ip_setpoints(line, definitions, q, ip=ip, amplitude=amplitude, step=step, method=method)
 
 
 def match_ip_f1001_real_knob(line, definitions, *, ip=None, amplitude=1e-4, step=1e-7, method=None):
     """Calibrate shifts in Re(f1001), preserving the other coupling components on the eight-trim layout."""
-    return _match_f1001_component(line, definitions, 'f1001.real', ip, amplitude, step, method)
+    return _match_rdt_knob(line, definitions, 'f1001.real', ip=ip, amplitude=amplitude, step=step, method=method)
 
 
 def match_ip_f1001_imag_knob(line, definitions, *, ip=None, amplitude=1e-4, step=1e-7, method=None):
     """Calibrate shifts in Im(f1001), preserving the other coupling components on the eight-trim layout."""
-    return _match_f1001_component(line, definitions, 'f1001.imag', ip, amplitude, step, method)
+    return _match_rdt_knob(line, definitions, 'f1001.imag', ip=ip, amplitude=amplitude, step=step, method=method)
 
 
 def match_ip_f1010_real_knob(line, definitions, *, ip=None, amplitude=1e-4, step=5e-7, method=None):
     """Calibrate shifts in Re(f1010), preserving Im(f1010), complex f1001 and both exit RDTs."""
-    return _match_rdt_knobs(line, definitions, ('f1010.real',), ip=ip, amplitude=amplitude, step=step, method=method)
+    return _match_rdt_knob(line, definitions, 'f1010.real', ip=ip, amplitude=amplitude, step=step, method=method)
 
 
 def match_ip_f1010_imag_knob(line, definitions, *, ip=None, amplitude=1e-4, step=5e-7, method=None):
     """Calibrate shifts in Im(f1010), preserving Re(f1010), complex f1001 and both exit RDTs."""
-    return _match_rdt_knobs(line, definitions, ('f1010.imag',), ip=ip, amplitude=amplitude, step=step, method=method)
+    return _match_rdt_knob(line, definitions, 'f1010.imag', ip=ip, amplitude=amplitude, step=step, method=method)
 
 
 # Joint dispersion and coupling matching
@@ -1991,6 +1638,9 @@ def _match_ip_setpoints(line, definitions, observable, *, ip, amplitude, step, m
     """Fit one or all four independent IP shifts, preserving both bump exits."""
     if not all(isfinite(v) and v > 0 for v in (step, amplitude)):
         raise ValueError('step and amplitude must be finite and positive')
+    definitions = definitions.copy()
+    for section in ('IP_DY', 'IP_DPY', 'IP_F1001'):
+        definitions[section] = _ip_group_for_line(line, definitions[section])
     ips = [ip] if ip is not None else list(_ip_by_location(definitions['IP_DY']))
     if ip is None and any({k['match_at'] for k in definitions[g]['knobs']} != set(ips) for g in ('IP_DPY', 'IP_F1001')):
         raise ValueError('The joint IP match needs IP_DY, IP_DPY and IP_F1001 at each requested IP')
@@ -2059,11 +1709,26 @@ def match_ip_knobs(line, definitions, *, ip=None, amplitude=1e-4, step=1e-7, met
 
 # IP waist (alfx and alfy)
 
+def _quadratic_waist_weights(knob, layout):
+    """Read the horizontal waist coefficient for the squared command, defaulting to zero."""
+    for target in knob['targets']:
+        weight = _weight_name(target)
+        if weight is None:
+            if 'quadratic_weight' in target:
+                raise ValueError(f"{knob['knob_name']}: a quadratic weight needs a named linear weight")
+            continue
+        value = target.get('quadratic_weight', 0.)
+        if not isinstance(value, Real) or not isfinite(value):
+            raise ValueError(f'{weight}: expected a finite quadratic coefficient')
+        yield weight + '_quadratic', layout['weight_elements'][weight], value
+
+
 def _install_waist(line, definitions, plane, ip, check_only):
     """Connect eight independent integrated normal trims for one waist coordinate."""
     if definitions is None:
         return _skip_section('IP_WAIST')
-    return _install_ip_controls(line, definitions, 'ip_waist', ip, ('a' + plane,), check_only)
+    group = _ip_group_for_line(line, definitions)
+    return _install_ip_controls(line, group, 'ip_waist', ip, ('a' + plane,), check_only)
 
 
 def install_ip_ax_knob(line, definitions, *, ip=None, check_only=False):
@@ -2097,6 +1762,7 @@ def _match_waist(line, definitions, plane, ip, amplitude, step, method):
     """Fit bipolar alpha shifts on a copy with the entrance optics fixed."""
     if not all(isfinite(v) and v > 0 for v in (amplitude, step)):
         raise ValueError('amplitude and step must be finite and positive')
+    definitions = _ip_group_for_line(line, definitions)
     selected = _ip_by_location(definitions, ip, 'a' + plane)
     probes = {location: _fit_weights(entry) for location, entry in selected.items()}
     if not selected:
@@ -2124,7 +1790,8 @@ def _match_waist(line, definitions, plane, ip, amplitude, step, method):
         center = reference['alf' + plane, location]
         minus = _waist_targets(reference, location, end, plane, center - amplitude)
         plus = _waist_targets(reference, location, end, plane, center + amplitude)
-        weights = _bipolar_weights(model, names, minus, plus, amplitude, step, optics)
+        weights = _bipolar_weights(model, names, minus, plus, amplitude, step, optics,
+                                   quadratic=(plane == 'x'))
         fitted[location] = dict(weights=weights)
 
     # Publish only after every requested fit converges, retaining the other knob settings.
@@ -2140,7 +1807,8 @@ def match_ip_ax_knob(line, definitions, *, ip=None, amplitude=1e-3, step=2e-8, m
     """Calibrate shifts in IP alfx with symmetric ±amplitude fits and leave the knob off.
 
     Hold IP alfy, both waist sizes and both exit envelopes on the active study optics.
-    Each weight is a change in integrated normal strength [m^-1] per unit alpha.
+    The two fitted trims set the linear and quadratic weights in Δ(k1 L) = w1 u + w2 u²,
+    where u is the requested alpha shift. Return both named weights for each magnet.
     """
     return _match_waist(line, definitions['IP_WAIST'], 'x', ip, amplitude, step, method)
 
@@ -2247,7 +1915,16 @@ def _connect_strengths(line, targets, mode, switch, *, coefficients=None, weight
     return names
 
 
-def _install_family_knobs(line, definition, mode, check_only, *, group, units):
+def _family_variable(name, beam):
+    """Return the lattice variable named by the recipe for the selected beam."""
+    if '{beam}' not in name:
+        return name
+    if beam not in ('p', 'e'):
+        raise ValueError(f"{name}: select beam='p' or beam='e'")
+    return name.replace('{beam}', beam)
+
+
+def _install_family_knobs(line, definition, mode, check_only, *, group, units, beam=None):
     """Connect family variables and save the names and nominal settings used by the correction workflow."""
     records = line.metadata.get('correction_knobs', {})
     switch = definition.get('switch')
@@ -2257,7 +1934,8 @@ def _install_family_knobs(line, definition, mode, check_only, *, group, units):
     entries, weights = _ring_targets(definition, 'variables', fields=False)
     for name, target, weight in entries:
         names.add(name)
-        for family in _selection_list(target['variables']):
+        for variable in _selection_list(target['variables']):
+            family = _family_variable(variable, beam)
             if family not in line.vars:
                 raise ValueError(f'Unknown lattice variable {family!r}')
             ref = line.ref[family]
@@ -2323,107 +2001,31 @@ def _install_family_knobs(line, definition, mode, check_only, *, group, units):
 
 
 def install_tune_knobs(line, definition=_DEFAULT_DEFINITION, *, families=('kqf2', 'kqd1'),
-                       type='additive', check_only=False):
-    """Install the tune family controls with type='additive' (default) or type='scale'."""
+                       type='additive', beam=None, check_only=False):
+    """Install additive or scale tune trims. Pass beam='p' or 'e' for targets containing {beam}."""
     if definition is None:
         return _skip_section('TUNE')
     if definition is _DEFAULT_DEFINITION:
         definition = _family_definition(families, 'tune')
-    return _install_family_knobs(line, definition, type, check_only, group='tunes', units='m^-2')
+    return _install_family_knobs(line, definition, type, check_only, group='tunes', units='m^-2', beam=beam)
 
 
 def install_chromaticity_knobs(line, definition=_DEFAULT_DEFINITION, *, families=SEXTUPOLE_FAMILY_KNOBS,
-                               type='additive', check_only=False):
-    """Install additive or scale chromaticity knobs on the sextupole families, retaining their nonlinear ramp."""
+                               type='additive', beam=None, check_only=False):
+    """Install additive or scale sextupole trims. Pass beam='p' or 'e' for targets containing {beam}."""
     if definition is None:
         return _skip_section('CHROMATICITY')
     if definition is _DEFAULT_DEFINITION:
         definition = _family_definition(families, 'chromaticity')
-    return _install_family_knobs(line, definition, type, check_only, group='chromaticity', units='m^-3')
-
-
-def install_matching_knobs(line, tune_families, sextupole_patterns, *, check_only=False):
-    """Install the separate nominal trims requested by the earlier family-list recipes."""
-    if not sextupole_patterns:
-        return [], []  # Older recipes support preparation without nominal matching.
-    tune = {f'{family}_match': family for family in tune_families}
-    sextupoles = line.get_table().rows.match(element_type='Sextupole')
-    chroma = {}
-    for knob, pattern in sextupole_patterns.items():
-        names = sextupoles.rows[pattern].env_name
-        chroma[knob] = list(dict.fromkeys(name for name in names if '_aper' not in name))
-        if not chroma[knob]:
-            raise ValueError(f'{knob}: no sextupoles match {pattern!r} on this line')
-
-    _check_variable_names(line, [*tune, *chroma])
-    # A study tune scale multiplies the whole family, including its nominal matching offset.
-    scaled_tunes = {}
-    for knob, family in tune.items():
-        target = line.ref[family]
-        scale_name = f'd{family}_tune'
-        base, layers = _custom_layers(line, target)
-        if scale_name in line.vars:
-            gate = line.ref['on_tune_corr'] if 'on_tune_corr' in line.vars else None
-            scale = _family_scale(base, line.ref[scale_name], gate)
-            if scale is not None:
-                scaled_tunes[knob] = (*scale, layers)
-                base = scale[0]
-        if knob in line.vars and not _has_additive_knob(target, line.ref[knob], expression=base):
-            raise ValueError(f'{knob} already exists without the expected connection to {family}')
-
-    # Installed coil fits depend on the host excitation present when they were built.
-    errors = line.metadata.get('tuning_errors', {})
-    fitted = {row['element_name'] for key in ('sextupole_trim_errors', 'corrector_induced_fields')
-              for model in errors.get(key, []) for row in model['elements']}
-    nonlinear = line.ref['on_nonlinear'] if 'on_nonlinear' in line.vars else None
-    for knob, names in chroma.items():
-        if knob in line.vars:
-            control = line.ref[knob]
-            for name in names:
-                target = line.ref[name].k2
-                # The source knob can already be on the element before the nonlinear ramp is installed.
-                ramp = nonlinear if nonlinear is not None and _depends_on(target._expr, nonlinear) else None
-                expression, _ = _custom_layers(line, target)
-                if not _has_additive_knob(target, control, common_ramp=ramp, expression=expression):
-                    raise ValueError(f'{knob}: incompatible matching connection on {name}')
-            for name in set(sextupoles.env_name).difference(names):
-                if _depends_on(line.ref[name].k2._expr, control):
-                    raise ValueError(f'{knob} also changes {name} outside its matching selection')
-        elif fitted.intersection(names):
-            raise ValueError(f'{knob}: prepare the original lattice with the matching knobs before '
-                             'installing its sextupole trim-coil response')
-
-    if not check_only:
-        for knob, family in tune.items():
-            if knob not in line.vars:
-                line[knob] = 0.
-                if knob in scaled_tunes:
-                    base, scale, layers = scaled_tunes[knob]
-                    line.ref[family] = _with_custom_layers((base + line.ref[knob]) * scale, layers)
-                else:
-                    line.ref[family] += line.ref[knob]
-        for knob, names in chroma.items():
-            if knob not in line.vars:
-                line[knob] = 0.
-                for name in names:
-                    trim = line.ref[knob]
-                    if nonlinear is not None:
-                        trim = nonlinear * trim
-                    line.ref[name].k2 += trim
-        matching = _knob_records(line).setdefault('matching', {})
-        for knob, family in tune.items():
-            matching[knob] = dict(role='family_strength', variable=family)
-        for knob, names in chroma.items():
-            matching[knob] = dict(role='lattice_field', field='k2', elements=names)
-    return list(tune), list(chroma)
+    return _install_family_knobs(line, definition, type, check_only, group='chromaticity', units='m^-3', beam=beam)
 
 
 def install_second_order_chrom_knobs(line, definition=_DEFAULT_DEFINITION, *, families=ARC_QUADRUPOLE_KNOBS,
-                                     knobs=KNOBS, switch=SWITCH, check_only=False):
+                                     knobs=KNOBS, switch=SWITCH, beam=None, check_only=False):
     """Add missing independent k3 trims to quadrupoles controlled by the selected families.
 
     Each trim [m^-4] adds trim × quadrupole length to knl[3].
-    An optional group switch multiplies this contribution.
+    An optional group switch multiplies this contribution. Pass beam='p' or 'e' for {beam} targets.
     """
     if definition is None:
         return _skip_section('SECOND_ORDER_CHROMATICITY')
@@ -2438,7 +2040,8 @@ def install_second_order_chrom_knobs(line, definition=_DEFAULT_DEFINITION, *, fa
     for knob, target, weight in entries:
         if target.get('field', 'knl[3]') != 'knl[3]':
             raise ValueError('Second-order chromaticity trims use knl[3]')
-        for family in _selection_list(target['elements_controlled_by']):
+        for variable in _selection_list(target['elements_controlled_by']):
+            family = _family_variable(variable, beam)
             if family in assignments:
                 raise ValueError(f'Second-order chromaticity assigns {family} twice')
             assignments[family] = (knob, weight)

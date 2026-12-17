@@ -2,6 +2,7 @@
 
 import re
 from copy import deepcopy
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -16,13 +17,78 @@ from lattice_io import read_yaml
 from optics_tuning import error_recipe
 
 
+@pytest.mark.parametrize('mode', ['z', 't'])
+def test_sss_alignment_uses_one_quadrupole_placement_and_one_sextupole_residual(mode, tmp_path):
+    folder = Path(__file__).resolve().parents[1] / 'model_definitions/LCC_108.4.0' / mode / 'errors'
+    recipe = read_yaml(folder / f'fccee_{mode}_errors.yaml')
+    assert 'GIRDER_MISALIGNMENT_ERRORS' not in recipe
+    entries = recipe['MAGNET_MISALIGNMENT_ERRORS']
+    quad = named_entry(entries, 'arc_quadrupole')
+    sext = named_entry(entries, 'arc_sextupole')
+    assert sext['relative_to'] == 'arc_quadrupole'
+    for axis in ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad'):
+        assert quad['axes'][axis]['random_sigma'] == (500e-6 if axis == 'shift_s' else 150e-6)
+        assert sext['axes'][axis]['random_sigma'] == pytest.approx(np.hypot(100e-6, 100e-6))
+
+    # Put one sextupole before its reference and another after it.
+    line = xt.Line(elements={'s1': xt.Sextupole(length=.3), 'q': xt.Quadrupole(length=1., rot_s_rad=.01),
+                             'bpm_q': xt.Marker(), 's2': xt.Sextupole(length=.3)})
+    mapping = {'Q': [dict(category='arc_quadrupole', elements=['q'])],
+               'S': [dict(category='arc_sextupole', elements=['s1', 's2'])]}
+    alignment = dict(TRUNCATION=recipe['TRUNCATION'], MAGNET_MISALIGNMENT_ERRORS=[quad, sext],
+                     BPM_READOUT_ERRORS=recipe['BPM_READOUT_ERRORS'])
+    data = error_installation.install_errors(line, alignment, mapping, seed=51)
+    assert not data['girders'] and 'on_error_girder' not in line.vars
+    assert line['on_error_alignment'] == 0.
+    assert line['q'].shift_x == line['s1'].shift_x == line['s2'].shift_x == 0.
+    line.to_json(tmp_path / 'sss.json')
+    line = xt.load(tmp_path / 'sss.json')
+    magnets = line.metadata['tuning_errors']['magnets']
+    assert magnets['s1']['alignment'] != magnets['s2']['alignment']
+    for scale in (1., .35, 0.):
+        line['on_error_alignment'] = scale
+        assert line['q'].rot_s_rad == .01
+        for axis, sample in magnets['q']['alignment'].items():
+            attr = 'rot_s_rad_no_frame' if axis == 'rot_s_rad' else axis
+            motion = scale * sample['random']
+            assert getattr(line['q'], attr) == pytest.approx(motion)
+            for name in ('s1', 's2'):
+                assert magnets[name]['relative_to'] == 'q'
+                residual = scale * magnets[name]['alignment'][axis]['random']
+                assert getattr(line[name], attr) == pytest.approx(motion + residual)
+            line[f'on_error_arc_sextupole_{axis}'] = 0.
+            assert getattr(line['s1'], attr) == pytest.approx(motion)
+            line[f'on_error_arc_sextupole_{axis}'] = 1.
+        for axis, sample in data['bpm_samples']['bpm_q'].items():
+            motion = scale * magnets['q']['alignment'][axis]['random']
+            for enabled in (0., 1.):
+                line['on_error_bpm'] = enabled
+                actual = error_installation.get_bpm_alignment(line)['bpm_q'][axis]
+                assert actual == pytest.approx(motion + enabled * sample['random'])
+
+
+def test_sss_alignment_cannot_add_a_second_support_error():
+    line = xt.Line(elements={'q': xt.Quadrupole(length=1.), 's': xt.Sextupole(length=.3)})
+    mapping = {'Q': [dict(category='arc_quadrupole', elements=['q'])],
+               'S': [dict(category='arc_sextupole', elements=['s'])]}
+    axes = dict(shift_x=dict(systematic=100e-6))
+    sext = dict(elements=['s'], relative_to='arc_quadrupole', axes=axes)
+    recipe = dict(TRUNCATION=2.5, MAGNET_MISALIGNMENT_ERRORS=[sext], GIRDER_MISALIGNMENT_ERRORS=axes)
+    with pytest.raises(ValueError, match='GIRDER_MISALIGNMENT_ERRORS'):
+        error_installation.sample_errors(line, recipe, mapping)
+    del recipe['GIRDER_MISALIGNMENT_ERRORS']
+    sext['relative_to'] = 'wrong_category'
+    with pytest.raises(ValueError, match='relative_to'):
+        error_installation.sample_errors(line, recipe, mapping)
+
+
 def test_error_installation_matches_original_recipe(model_input, error_families, magnets_by_family):
-    original = xt.load(model_input, with_progress=False)['fccee_p_ring']
-    current = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    original = xt.load(model_input, with_progress=False)['z_p']
+    current = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors' / 'original_errors.yaml')
     expected = error_recipe.install_errors(original, seed=67890)
     actual = error_installation.install_errors(current, definitions, magnets_by_family, seed=67890)
-    for switch in STATIC_ERROR_FAMILY_SWITCHES:
+    for switch in (*STATIC_ERROR_FAMILY_SWITCHES, 'on_error_girder'):
         original[switch] = current[switch] = 1.
     # The realization is unchanged; the two global selectors become per-category controls.
     expected_knobs = set(expected['knobs']) - {'on_error_random', 'on_error_systematic'}
@@ -37,13 +103,14 @@ def test_error_installation_matches_original_recipe(model_input, error_families,
     assert original_recipe_records(actual) == expected
     before = original.get_table(attr=True)
     after = current.get_table(attr=True)
-    for name in ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad', 'k0l', 'k0sl',
+    np.testing.assert_array_equal(after['rot_s_rad_no_frame'], before['rot_s_rad'])
+    for name in ('shift_x', 'shift_y', 'shift_s', 'k0l', 'k0sl',
                  'k1l', 'k1sl', 'k2l', 'k2sl', 'k3l', 'k3sl', 'k4l', 'k4sl'):
         np.testing.assert_array_equal(after[name], before[name], err_msg=name)
 
 
 def test_sampling_errors_does_not_change_the_line(model_input, magnets_by_family):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     before = line.get_table(attr=True)
     original = line.to_dict()
@@ -87,21 +154,22 @@ def test_sampling_errors_does_not_change_the_line(model_input, magnets_by_family
 
 
 def test_current_baseline_retains_initial_arc_octupole_errors_and_allows_later_studies(model_input):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     line.append('oct_study', xt.Octupole(length=.4, k3=2., shift_x=3e-5))
     mapping = mapping_for(line, model_input)
     assert mapping[None][0]['category'] == 'arc_octupole'
     definitions = read_yaml(model_input.parent.parent / 'errors/fccee_z_errors.yaml')
     beam = read_yaml(model_input.parent.parent / 'circuits/fccee_z_magnet_bores.yaml')
     before = deepcopy(line.get('oct_study').to_dict())
-    bores = build_magnet_bore_mapping(line, 'fccee_p_ring', beam)
+    bores = build_magnet_bore_mapping(line, 'z_p', beam)
     metadata = error_installation.install_errors(line, definitions, mapping, magnet_bore_mapping=bores)
     line['on_error_field'] = line['on_error_alignment'] = 1.
     record = metadata['magnets']['oct_study']
     assert record['category'] == 'arc_octupole'
     for axis in ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad'):
-        assert float(getattr(line['oct_study'], axis)) == pytest.approx(
-            before.get(axis, 0.) + record['alignment'][axis]['random'])
+        attr = 'rot_s_rad_no_frame' if axis == 'rot_s_rad' else axis
+        assert float(getattr(line['oct_study'], attr)) == pytest.approx(
+            before.get(attr, 0.) + record['alignment'][axis]['random'])
     term, = record['field_errors']['b4']
     assert term['systematic'] == 0. and term['random_sigma'] == 2.
     strength_before_addition = float(line.get_table(attr=True)['k3l', 'oct_study'])
@@ -117,7 +185,7 @@ def test_current_baseline_retains_initial_arc_octupole_errors_and_allows_later_s
         strength_before_addition + 2. * .4 * .01)
     line['on_error_field'] = line['on_error_alignment'] = 0.
     assert line.get_table(attr=True)['k3l', 'oct_study'] == pytest.approx(2. * .4)
-    for axis in ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad'):
+    for axis in ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad', 'rot_s_rad_no_frame'):
         assert float(getattr(line['oct_study'], axis)) == before.get(axis, 0.)
 
 
@@ -125,8 +193,8 @@ def test_current_baseline_retains_initial_arc_octupole_errors_and_allows_later_s
 @pytest.mark.parametrize('random, systematic', [(1., 0.), (0., 1.), (.4, .7)])
 def test_category_component_controls_match_original_recipe(
         model_input, magnets_by_family, category, random, systematic):
-    reference = xt.load(model_input, with_progress=False)['fccee_p_ring']
-    current = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    reference = xt.load(model_input, with_progress=False)['z_p']
+    current = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     error_recipe.install_errors(reference, seed=67890)
     error_installation.install_errors(current, definitions, magnets_by_family, seed=67890)
@@ -141,14 +209,15 @@ def test_category_component_controls_match_original_recipe(
 
     before = reference.get_table(attr=True)
     after = current.get_table(attr=True)
-    for field in ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad',
+    np.testing.assert_array_equal(after['rot_s_rad_no_frame'], before['rot_s_rad'])
+    for field in ('shift_x', 'shift_y', 'shift_s',
                   'k0l', 'k0sl', 'k1l', 'k1sl', 'k2l', 'k2sl', 'k3l', 'k3sl', 'k4l', 'k4sl'):
         np.testing.assert_array_equal(after[field], before[field], err_msg=field)
     assert error_installation.get_bpm_alignment(current) == error_recipe.get_bpm_alignment(reference)
 
 
 def test_systematic_alignment_girder_and_bpm_controls(model_input, magnets_by_family):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     named_entry(definitions['MAGNET_MISALIGNMENT_ERRORS'], 'arc_quadrupole')['axes']['shift_x']['systematic'] = 20e-6
     definitions['GIRDER_MISALIGNMENT_ERRORS']['shift_x']['systematic'] = 100e-6
@@ -180,7 +249,7 @@ def test_systematic_alignment_girder_and_bpm_controls(model_input, magnets_by_fa
 
 def test_random_alignment_and_systematic_fields_have_independent_controls(
         model_input, magnets_by_family):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     records = error_installation.install_errors(line, definitions, magnets_by_family)
     line['on_error_alignment'] = line['on_error_field'] = 1.
@@ -209,8 +278,8 @@ def test_random_alignment_and_systematic_fields_have_independent_controls(
     ('bpm', error_installation.install_bpm_readout_errors)])
 def test_error_categories_can_be_installed_separately(
         model_input, magnets_by_family, category, installer):
-    reference = xt.load(model_input, with_progress=False)['fccee_p_ring']
-    current = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    reference = xt.load(model_input, with_progress=False)['z_p']
+    current = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     error_recipe.install_errors(reference, seed=67890)
     for switch in ('alignment', 'girder', 'field', 'bpm'):
@@ -233,7 +302,8 @@ def test_error_categories_can_be_installed_separately(
 
     expected = reference.get_table(attr=True)
     actual = current.get_table(attr=True)
-    for field in ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad',
+    np.testing.assert_array_equal(actual['rot_s_rad_no_frame'], expected['rot_s_rad'])
+    for field in ('shift_x', 'shift_y', 'shift_s',
                   'k0l', 'k0sl', 'k1l', 'k1sl', 'k2l', 'k2sl', 'k3l', 'k3sl', 'k4l', 'k4sl'):
         np.testing.assert_array_equal(actual[field], expected[field], err_msg=field)
     if category == 'bpm':
@@ -242,14 +312,14 @@ def test_error_categories_can_be_installed_separately(
     else:
         assert error_installation.get_bpm_alignment(current) == {}
     current[switch_name] = 0.
-    nominal = xt.load(model_input, with_progress=False)['fccee_p_ring'].get_table(attr=True)
+    nominal = xt.load(model_input, with_progress=False)['z_p'].get_table(attr=True)
     inactive = current.get_table(attr=True)
-    for field in ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad', 'k0l', 'k1l', 'k2l'):
+    for field in ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad', 'rot_s_rad_no_frame', 'k0l', 'k1l', 'k2l'):
         np.testing.assert_array_equal(inactive[field], nominal[field], err_msg=field)
 
 
 def test_error_installation_reads_tagged_parameters(model_input, error_families, magnets_by_family):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors' / 'original_errors.yaml')
     definitions['FIELD_ERROR_DEFAULTS']['reference_radius'] = .02
     definitions['TRUNCATION'] = .5
@@ -278,7 +348,7 @@ def test_error_installation_reads_tagged_parameters(model_input, error_families,
 
 @pytest.mark.parametrize('source', ['GIRDER_MISALIGNMENT_ERRORS', 'BPM_READOUT_ERRORS', 'MAGNETIC_CENTRE_ERRORS'])
 def test_shared_sources_are_selected_only_when_requested(model_input, magnets_by_family, source):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     original = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     definitions = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01),
                        **{source: original[source]})
@@ -294,7 +364,7 @@ def test_shared_sources_are_selected_only_when_requested(model_input, magnets_by
 
 @pytest.mark.parametrize('excluded', [True, False])
 def test_explicit_exclusions_remove_selected_elements(model_input, error_families, excluded, magnets_by_family):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors' / 'original_errors.yaml')
     line.env.new('mk_depol1_l4', xt.Multipole, knl=[0.])
     line.insert('mk_depol1_l4', at=0.)
@@ -315,8 +385,8 @@ def test_explicit_exclusions_remove_selected_elements(model_input, error_familie
 
 
 def test_model_definitions_accept_multiple_field_contributions(model_input, magnets_by_family):
-    reference = xt.load(model_input, with_progress=False)['fccee_p_ring']
-    current = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    reference = xt.load(model_input, with_progress=False)['z_p']
+    current = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     error_installation.install_errors(reference, definitions, magnets_by_family)
     modified = deepcopy(definitions)
@@ -345,7 +415,7 @@ def test_model_definitions_accept_multiple_field_contributions(model_input, magn
     ({'families': ['QF2A'], 'elements': ['qd1a.0'], 'family_pattern': '^QF.*$'}, {'qf2a.0'}),
     ({'circuits': ['CIRCUIT_ipa_ipb_l_qf'], 'family_pattern': '^QD.*$'}, set())])
 def test_field_group_selections_and_harmonic_overrides(model_input, selection, expected):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     mapping = mapping_for(line, model_input,
                           circuits={'CIRCUIT_ipa_ipb_l_qf': ['qf2a.0']})
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
@@ -365,8 +435,8 @@ def test_field_group_selections_and_harmonic_overrides(model_input, selection, e
 
 
 def test_family_pattern_uses_catalogue_names_and_preserves_selection_order(model_input):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
-    catalogue = read_yaml(model_input.parent.parent / 'circuits/fccee_z_circuits.yaml')
+    line = xt.load(model_input, with_progress=False)['z_p']
+    catalogue = read_yaml(model_input.parent.parent / 'circuits/fccee_z_circuits_beam_1.yaml')
     families = catalogue['families']
     families['FAMILY_MAIN'] = families.pop('QF2A') + families.pop('QD1A')
     mapping = mapping_for(line, model_input, families=families)
@@ -378,7 +448,7 @@ def test_family_pattern_uses_catalogue_names_and_preserves_selection_order(model
 
 
 def test_legacy_field_variant_is_rejected_before_changing_the_line(model_input, magnets_by_family):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     group = named_entry(definitions['FIELD_ERRORS'], 'arc_sext_sf')
     group.pop('family_pattern')
@@ -391,8 +461,8 @@ def test_legacy_field_variant_is_rejected_before_changing_the_line(model_input, 
 
 def test_category_edit_uses_catalogue_members_for_all_sources(
         model_input, error_families, magnets_by_family):
-    first = xt.load(model_input, with_progress=False)['fccee_p_ring']
-    second = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    first = xt.load(model_input, with_progress=False)['z_p']
+    second = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors' / 'original_errors.yaml')
     modified = deepcopy({key: value for key, value in definitions.items() if key.isupper()})
     families = dict(error_families)
@@ -414,8 +484,8 @@ def test_category_edit_uses_catalogue_members_for_all_sources(
 
 def test_catalogue_dictionary_order_preserves_error_realization(
         model_input, error_families, magnets_by_family):
-    first = xt.load(model_input, with_progress=False)['fccee_p_ring']
-    second = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    first = xt.load(model_input, with_progress=False)['z_p']
+    second = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors' / 'original_errors.yaml')
     families = {family: list(reversed(members)) for family, members
                 in reversed(list(error_families.items()))}
@@ -426,8 +496,8 @@ def test_catalogue_dictionary_order_preserves_error_realization(
 
 
 def test_circuit_membership_preserves_independent_magnet_errors(model_input, magnets_by_family):
-    first = xt.load(model_input, with_progress=False)['fccee_p_ring']
-    second = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    first = xt.load(model_input, with_progress=False)['z_p']
+    second = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors' / 'original_errors.yaml')
     circuits = {'CIRCUIT_ipa_ipb_l_qf': ['qf2a.0', 'qd1a.0']}
     circuit_mapping = mapping_for(second, model_input, circuits=circuits)
@@ -442,7 +512,7 @@ def test_circuit_membership_preserves_independent_magnet_errors(model_input, mag
 
 
 def test_overlapping_mapping_rows_have_no_implicit_priority(model_input, magnets_by_family):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors' / 'original_errors.yaml')
     magnets_by_family['QF2A'].append(deepcopy(magnets_by_family['QF2A'][0]))
     with pytest.raises(ValueError, match='Overlapping error definitions for qf2a.0'):
@@ -452,7 +522,7 @@ def test_overlapping_mapping_rows_have_no_implicit_priority(model_input, magnets
 @pytest.mark.parametrize('main_order', [None, 3])
 def test_unlisted_zero_multipole_does_not_require_classification(
         model_input, error_families, main_order):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     line.env.new('oct0l.0', xt.Multipole, knl=[0., 0., 0., 0.])
     if main_order is not None:
         line.metadata['magnet_definitions'] = {'oct0l.0': {'main_order': main_order}}
@@ -474,8 +544,8 @@ def test_unlisted_zero_multipole_does_not_require_classification(
 
 def test_splitting_one_family_and_circuit_by_region_preserves_installed_errors(
         model_input, error_families):
-    first = xt.load(model_input, with_progress=False)['fccee_p_ring']
-    second = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    first = xt.load(model_input, with_progress=False)['z_p']
+    second = xt.load(model_input, with_progress=False)['z_p']
     families = deepcopy(error_families)
     families['QF2A'] += families.pop('QD1A')
     circuits = {'POWER_SUPPLY_MAIN': ['qf2a.0', 'qd1a.0']}
@@ -518,14 +588,14 @@ def test_optional_names_do_not_change_samples_or_strengths(model_input, magnets_
             return [without_names(item) for item in value]
         return value
 
-    original = xt.load(model_input, with_progress=False)['fccee_p_ring']
-    changed = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    original = xt.load(model_input, with_progress=False)['z_p']
+    changed = xt.load(model_input, with_progress=False)['z_p']
     expected = error_installation.install_errors(original, definitions, magnets_by_family)
     actual = error_installation.install_errors(changed, modified, magnets_by_family)
-    for switch in STATIC_ERROR_FAMILY_SWITCHES:
+    for switch in (*STATIC_ERROR_FAMILY_SWITCHES, 'on_error_girder'):
         original[switch] = changed[switch] = 1.
     assert without_names(actual) == without_names(expected)
-    for attr in ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad', 'k0l', 'k1l', 'k2l', 'k3sl'):
+    for attr in ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad', 'rot_s_rad_no_frame', 'k0l', 'k1l', 'k2l', 'k3sl'):
         np.testing.assert_array_equal(original.get_table(attr=True)[attr], changed.get_table(attr=True)[attr])
     expected_label = None if labels == 'missing' else ('same label' if labels == 'repeated' else 'renamed extra')
     assert all(row['name'] == expected_label for row in actual['misalignment_error_summary']
@@ -535,7 +605,7 @@ def test_optional_names_do_not_change_samples_or_strengths(model_input, magnets_
 
 @pytest.mark.parametrize('key', ['MAGNET_MISALIGNMENT_ERRORS', 'FIELD_ERRORS'])
 def test_old_dictionary_sections_are_rejected_before_installation(model_input, magnets_by_family, key):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     definitions[key] = {}
     before = line.to_dict()
@@ -579,7 +649,7 @@ def test_direct_selection_needs_no_catalogue_categories_or_lcc_markers(
 
 
 def test_unselected_missing_category_does_not_block_named_field_errors(model_input, magnets_by_family):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     line.env.new('oct_unknown.0', xt.Multipole, knl=[0., 0., 0., 0.])
     line.insert('oct_unknown.0', at=0.)
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
@@ -596,7 +666,7 @@ def test_unselected_missing_category_does_not_block_named_field_errors(model_inp
 
 
 def test_retired_additional_misalignments_reports_how_to_migrate(model_input, magnets_by_family):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     definitions['ADDITIONAL_MISALIGNMENTS'] = [dict(
         elements=['qf2a.0'], axes=dict(shift_x=dict(systematic=20e-6, random_sigma=0.)))]
@@ -607,7 +677,7 @@ def test_retired_additional_misalignments_reports_how_to_migrate(model_input, ma
 
 
 def test_mapping_includes_zero_correctors_without_changing_default_samples(model_input):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     original = error_installation.sample_errors(line, definitions, mapping_for(line, model_input))
     names = ['hcor_extra', 'vcor_extra', 'inj_kick_extra']
@@ -634,8 +704,8 @@ def test_mapping_includes_zero_correctors_without_changing_default_samples(model
     ('bpm_readout', 'shift_x', 'random_sigma')])
 def test_partial_element_overrides_preserve_other_parameters(
         model_input, error_families, source, component, parameter, magnets_by_family):
-    first = xt.load(model_input, with_progress=False)['fccee_p_ring']
-    second = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    first = xt.load(model_input, with_progress=False)['z_p']
+    second = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors' / 'original_errors.yaml')
     modified = deepcopy({key: value for key, value in definitions.items() if key.isupper()})
     dictionary = {
@@ -650,7 +720,7 @@ def test_partial_element_overrides_preserve_other_parameters(
     unchanged = deepcopy(modified)
     expected = error_installation.install_errors(first, definitions, magnets_by_family)
     actual = error_installation.install_errors(second, modified, magnets_by_family)
-    for switch in STATIC_ERROR_FAMILY_SWITCHES:
+    for switch in (*STATIC_ERROR_FAMILY_SWITCHES, 'on_error_girder'):
         first[switch] = second[switch] = 1.
     assert modified == unchanged  # An exception must not rewrite the shared defaults.
     expected = deepcopy(expected)
@@ -705,7 +775,7 @@ def test_touching_magnet_override_preserves_independent_draws(model_input, error
         'field': {'b2': {'random_sigma': 2 * fields['b2']['random_sigma']}}}}
     lines = []
     for _ in range(2):
-        line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+        line = xt.load(model_input, with_progress=False)['z_p']
         env = line.env
         env.new('b.0', xt.Bend, length=.5, k0=.01)
         env.new('b.1', xt.Bend, length=.5, k0=.01)
@@ -744,7 +814,7 @@ def test_touching_magnet_override_preserves_independent_draws(model_input, error
     ({'qf2a.0': {'misalignment': {'dxx': {'random_sigma': 1e-6}}}}, 'dxx')])
 def test_element_override_typos_fail_without_changing_defaults(
         model_input, error_families, override, match, magnets_by_family):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors' / 'original_errors.yaml')
     defaults = deepcopy(definitions['MAGNET_MISALIGNMENT_ERRORS'])
     definitions['ELEMENT_ERROR_OVERRIDES'] = override
@@ -775,7 +845,7 @@ def test_girder_gap_is_measured_between_magnet_faces_across_the_reference_origin
 @pytest.mark.parametrize('excluded_quads', [['qd1a.0'], ['qf2a.0', 'qd1a.0']],
                          ids=['nearest-quad', 'all-quads'])
 def test_excluded_quadrupoles_remain_girder_references(model_input, magnets_by_family, excluded_quads):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     line['qd1a.0'].shift_x = 12e-6
     originals = {name: line[name].to_dict() for name in excluded_quads}
     definitions = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01),
@@ -793,7 +863,7 @@ def test_excluded_quadrupoles_remain_girder_references(model_input, magnets_by_f
 
 
 def test_excluded_touching_quad_keeps_its_neighbour_independent(model_input, error_families):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     line['qd1a.0'].length = .5
     line['qd1a.0'].shift_x = 12e-6
     line.env.new('qd1a.1', xt.Quadrupole, length=.5, k1='kqd1')
@@ -816,8 +886,8 @@ def test_excluded_touching_quad_keeps_its_neighbour_independent(model_input, err
 
 
 def test_sliced_input_uses_the_same_parent_errors_and_mapping(model_input):
-    plain = xt.load(model_input, with_progress=False)['fccee_p_ring']
-    sliced = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    plain = xt.load(model_input, with_progress=False)['z_p']
+    sliced = xt.load(model_input, with_progress=False)['z_p']
     sliced.slice_thick_elements(slicing_strategies=[
         xt.Strategy(slicing=None),
         xt.Strategy(slicing=xt.Teapot(3), name=r'^qf2a\.0$')])

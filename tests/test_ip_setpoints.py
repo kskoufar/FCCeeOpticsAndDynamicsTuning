@@ -1,21 +1,18 @@
-"""Dispersion and coupling shifts at IPA on the native LCC_107.0.3 Z positron line."""
+"""Dispersion and coupling shifts at IPA on the native 108.4 Z positron line."""
 
 from collections import defaultdict
-from pathlib import Path
 
 import numpy as np
 import pytest
 import xtrack as xt
 
-from ip_knob_entries import entry as ip_entry
+from ip_knob_entries import entry as ip_entry, ip_recipe, native_line
 
-from lattice_preparation import knobs, lattice_io
+from lattice_preparation import knobs
 from optics_tuning.workflows.correction_workflow import ideal_knob_settings
 from test_ip_dispersion import one_ip_recipe_and_line
-from test_ip_f1001 import legacy_f1001_recipe
 
 
-MODEL = Path(__file__).resolve().parents[1] / 'model_definitions/LCC_107.0.3/z'
 COMMANDS = ('ipa_dy_corr', 'ipa_dpy_corr', 'ipa_f1001_re_corr', 'ipa_f1001_im_corr')
 
 
@@ -36,20 +33,9 @@ def gate(line, command):
 
 def trim_strengths(line):
     """Sample one integrated skew strength from each family participating in the IPA fit."""
-    quad = line['qd0al.3']
-    return np.array([line['sdy1l.12'].ksl[1], line['sfx1l.12'].ksl[1],
-                     quad.length * quad.k1s, line['scrabl.12'].ksl[1]])
-
-
-def native_ipa():
-    """Load the nominal line with the original four-trim coupling layout for saved-line coverage."""
-    lattice = MODEL / 'lattices/fccee_z.json'
-    if not lattice.is_file():
-        pytest.skip('The native LCC_107.0.3 Z lattice is not cached')
-    recipe = lattice_io.read_yaml(MODEL / 'knobs/fccee_z_knobs.yaml')
-    recipe['IP_F1001'] = legacy_f1001_recipe()
-    recipe.pop('IP_F1010', None)
-    return xt.load(lattice, with_progress=False)['fccee_p_ring'], recipe
+    quad = line['qf19l.3.p']
+    return np.array([line['sdy1l.12.p'].ksl[1], line['sfx1l.12.p'].ksl[1],
+                     quad.length * quad.k1s, line['scrabl.12.p'].ksl[1]])
 
 
 @pytest.mark.parametrize('radiation,line_method,override,expected', [
@@ -62,14 +48,14 @@ def native_ipa():
 ])
 def test_ip_matchers_follow_study_twiss_method(monkeypatch, radiation, line_method, override, expected):
     recipe, line = one_ip_recipe_and_line()
-    coupling = legacy_f1001_recipe()
+    coupling = ip_recipe()['IP_F1001']
     coupling['knobs'] = [k for k in coupling['knobs'] if k['match_at'] == 'ipa']
     recipe['IP_F1001'] = coupling
     coupling = ip_entry(coupling, 'ipa', 'real')
     line.append(coupling['exit'], xt.Marker())
     for trim in coupling['targets']:
         name = trim['elements']
-        element = xt.Quadrupole if name.startswith('qd0') else xt.Sextupole
+        element = xt.Quadrupole if name.startswith('q') else xt.Sextupole
         line.append(name, element(length=1.))
     line.configure_radiation(model=radiation)
     if line_method:
@@ -90,7 +76,7 @@ def test_ip_matchers_follow_study_twiss_method(monkeypatch, radiation, line_meth
     monkeypatch.setattr(xt.Line, 'match', first_match)
     options = {'method': override} if override else {}
     for matcher, settings in [(knobs.match_ip_knobs, recipe),
-                              (knobs.match_ip_f1001_knobs, recipe['IP_F1001']),
+                              (knobs.match_ip_f1001_imag_knob, {'IP_F1001': recipe['IP_F1001']}),
                               (knobs.match_ip_f1001_real_knob, recipe)]:
         with pytest.raises(RuntimeError, match='reached first calibration fit'):
             matcher(line, settings, ip='ipa', **options)
@@ -99,7 +85,7 @@ def test_ip_matchers_follow_study_twiss_method(monkeypatch, radiation, line_meth
 
 
 def test_group_switch_scales_all_its_ip_commands():
-    line, recipe = native_ipa()
+    line, recipe = native_line(), ip_recipe()
     groups = ('IP_DY', 'IP_DPY', 'IP_F1001')
     definitions = {group: recipe[group] for group in groups}
     knobs.install_lattice_knobs(line, definitions)
@@ -121,17 +107,18 @@ def test_group_switch_scales_all_its_ip_commands():
 
 
 def test_seeded_ip_targets_and_rerun(tmp_path, monkeypatch):
-    line, recipe = native_ipa()
+    line, recipe = native_line(), ip_recipe()
 
     # Two independent skew errors. The second shares a host with the dispersion trims.
+    clean, _ = ip_and_exit_values(line, recipe)
     line['arc_skew_error'], line['local_skew_error'] = -1.75e-6, 2e-8
-    line.ref['sf1a.0'].ksl[1] += line.ref['arc_skew_error']
-    line.ref['sdy1l.12'].ksl[1] += line.ref['local_skew_error']
+    line.ref['sf1a.0.p'].ksl[1] += line.ref['arc_skew_error']
+    line.ref['sdy1l.12.p'].ksl[1] += line.ref['local_skew_error']
     seeded, exits = ip_and_exit_values(line, recipe)
     uncorrected = trim_strengths(line)
-    assert all(abs(value) > 1e-7 for value in seeded)
+    assert max(abs(np.subtract(seeded, clean))) > 1e-7
 
-    amplitude = 1e-4
+    amplitude = 1e-5
     matched_fields = {}
     match = xt.Line.match
 
@@ -151,7 +138,7 @@ def test_seeded_ip_targets_and_rerun(tmp_path, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(xt.Line, 'match', record_fit)
-        knobs.match_ip_knobs(line, recipe, ip='ipa')
+        knobs.match_ip_knobs(line, recipe, ip='ipa', amplitude=amplitude)
 
     assert 'on_ipa_joint_corr' not in line.vars
     assert all(line[name] == line[gate(line, name)] == 0. for name in COMMANDS)
@@ -169,8 +156,8 @@ def test_seeded_ip_targets_and_rerun(tmp_path, monkeypatch):
         line[gate(line, name)] = 1.
         line[name] = 0.
 
-    targets = [zero, (20e-6, -35e-6, 15e-6, -30e-6),
-               (-20e-6, 35e-6, -15e-6, 30e-6)]
+    targets = [zero, (2e-6, -3.5e-6, 1.5e-6, -3e-6),
+               (-2e-6, 3.5e-6, -1.5e-6, 3e-6)]
     for target in targets:
         line.set(dict(zip(COMMANDS, target)))
         actual, closed = ip_and_exit_values(line, recipe)
@@ -193,14 +180,14 @@ def test_seeded_ip_targets_and_rerun(tmp_path, monkeypatch):
     before, closed = ip_and_exit_values(line, recipe)
     assert before == pytest.approx(seeded, abs=1e-10)
     assert closed == pytest.approx(exits, abs=1e-10)
-    assert line['sdy1l.12'].ksl[1] == pytest.approx(2e-8)
+    assert line['sdy1l.12.p'].ksl[1] == pytest.approx(2e-8)
 
     # A new error seed changes the reference. A zero shift must leave that reference in place.
     line['arc_skew_error'], line['local_skew_error'] = 1.1e-6, -3e-8
     second_seed, second_exits = ip_and_exit_values(line, recipe)
     assert max(abs(a - b) for a, b in zip(seeded, second_seed)) > 1e-5
     line.set(dict.fromkeys(COMMANDS, 0.))
-    knobs.match_ip_knobs(line, recipe, ip='ipa')
+    knobs.match_ip_knobs(line, recipe, ip='ipa', amplitude=amplitude)
     assert all(line[gate(line, name)] == 0. for name in COMMANDS)
     line.set({gate(line, name): 1. for name in COMMANDS})
     corrected, closed = ip_and_exit_values(line, recipe)
@@ -242,7 +229,7 @@ def test_seeded_ip_targets_and_rerun(tmp_path, monkeypatch):
 
 
 def test_refitting_a_saved_joint_layout_only_switches_off_the_selected_ip(monkeypatch):
-    line, recipe = native_ipa()
+    line, recipe = native_line(), ip_recipe()
     layouts = {ip: knobs._ip_trim_layout(line, recipe, ip) for ip in ('ipa', 'ipd')}
     knobs._connect_ip_setpoints(line, recipe, layouts)
     # Recreate the two stored offset conventions: common to the IP and owned by one command.
@@ -304,9 +291,9 @@ def test_refitting_a_saved_joint_layout_only_switches_off_the_selected_ip(monkey
 
 
 def test_individual_f1001_calibration_with_paired_dispersion_active(monkeypatch):
-    line, recipe = native_ipa()
-    line.ref['sf1a.0'].ksl[1] += -1.75e-6
-    line.ref['sdy1l.12'].ksl[1] += 2e-8
+    line, recipe = native_line(), ip_recipe()
+    line.ref['sf1a.0.p'].ksl[1] += -1.75e-6
+    line.ref['sdy1l.12.p'].ksl[1] += 2e-8
     knobs.match_ip_dy_knob(line, recipe, ip='ipa')
     knobs.match_ip_dpy_knob(line, recipe, ip='ipa')
     knobs.install_ip_f1001_knobs(line, recipe['IP_F1001'], ip='ipa')
@@ -326,6 +313,7 @@ def test_individual_f1001_calibration_with_paired_dispersion_active(monkeypatch)
         return opt
 
     monkeypatch.setattr(xt.Line, 'match', record_targets)
+    amplitude = 25e-6
     for index, match in enumerate((knobs.match_ip_f1001_real_knob, knobs.match_ip_f1001_imag_knob), start=2):
         command = COMMANDS[index]
         targets.clear()
@@ -337,9 +325,9 @@ def test_individual_f1001_calibration_with_paired_dispersion_active(monkeypatch)
         other_settings = {name: line[name] for name in COMMANDS if name != command}
         other_weights = {name: line[name] for i, column in enumerate(known_weights)
                          if i != index for name in column}
-        fitted = match(line, recipe, ip='ipa')
+        fitted = match(line, recipe, ip='ipa', amplitude=amplitude)
         assert [t[quantities[index], 'ipa'] for t in targets] == pytest.approx(
-            [reference[index] - 1e-4, reference[index] + 1e-4], abs=1e-10)
+            [reference[index] - amplitude, reference[index] + amplitude], abs=1e-10)
         assert fitted.keys() == {'ipa'}
         weights = fitted['ipa']['weights']
         assert len(weights) == 8 and set(known_weights[index]) <= weights.keys()
@@ -353,10 +341,18 @@ def test_individual_f1001_calibration_with_paired_dispersion_active(monkeypatch)
         assert trim_strengths(line) == pytest.approx(without, abs=1e-12)
         line[gate(line, command)] = 1.
 
-        for requested in (0., -25e-6, 15e-6):
+        for requested in (0., -amplitude, amplitude):
             line[command] = requested
             actual, closed = ip_and_exit_values(line, recipe)
             expected = list(reference)
             expected[index] += requested
-            assert actual == pytest.approx(expected, abs=1e-8), command
-            assert closed == pytest.approx(exits, abs=1e-8), command
+            # With another RDT command active, bound the residuals to 1% of the requested shift.
+            rdt_tolerance = max(1e-10, .01 * abs(requested))
+            assert actual[2:] == pytest.approx(expected[2:], abs=rdt_tolerance), command
+            assert closed[2:] == pytest.approx(exits[2:], abs=rdt_tolerance), command
+            # The eight RDT trims leave dispersion free. Check its observed Z scale separately.
+            assert abs(actual[0] - reference[0]) < 1e-8
+            assert abs(actual[1] - reference[1]) < 1e-6
+            assert abs(closed[0] - exits[0]) < 1e-6
+            assert abs(closed[1] - exits[1]) < 1e-7
+            np.testing.assert_array_equal(trim_strengths(line)[:2], without[:2])

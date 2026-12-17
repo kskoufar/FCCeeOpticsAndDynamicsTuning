@@ -1,27 +1,14 @@
-"""Independent horizontal and vertical waist knobs on the native 107 Z positron ring."""
+"""IP waist optics, bump closure and beam-specific waist trims."""
 
 from copy import deepcopy
-from pathlib import Path
 
 import numpy as np
 import pytest
 import xtrack as xt
 
-from ip_knob_entries import entry as ip_entry, ips
+from ip_knob_entries import entry as ip_entry, ips, ip_recipe, native_line
 from lattice_preparation import knobs, lattice_io
 from optics_tuning.workflows.correction_workflow import ideal_knob_settings
-
-
-MODEL = Path(__file__).resolve().parents[1] / 'model_definitions/LCC_107.0.3/z'
-
-
-def native_line_and_recipe():
-    lattice = MODEL / 'lattices/fccee_z.json'
-    if not lattice.is_file():
-        pytest.skip('The native LCC_107.0.3 Z lattice is not cached')
-    line = xt.load(lattice, with_progress=False)['fccee_p_ring']
-    recipe = lattice_io.read_yaml(MODEL / 'knobs/fccee_z_knobs.yaml')
-    return line, recipe
 
 
 def twiss(line):
@@ -40,8 +27,47 @@ def outside_insertion(tw, entry):
     return (tw.s >= end) & (tw.s <= start)
 
 
+@pytest.mark.parametrize('mode', ['z', 't'])
+@pytest.mark.parametrize('beam,charge,right_at_ipd', [('p', 1, 1), ('e', -1, 3)])
+def test_108_ipd_waist_uses_selected_beam_and_adds_trims(mode, beam, charge, right_at_ipd, monkeypatch):
+    recipe = lattice_io.read_yaml(lattice_io.local_definition_path('LCC_108.4.0', mode, 'knobs'))
+    group = recipe['IP_WAIST']
+    left = [f'{family}.{right_at_ipd - 1}.{beam}' for family in ('qf1dl', 'qf1bl', 'qf1al', 'qd0bl', 'qd0al')]
+    right = [f'{family}.{right_at_ipd}.{beam}' for family in ('qd0ar', 'qd0br', 'qf1ar', 'qf1br', 'qf1dr')]
+    hosts = left[1:] + right[:-1]
+    elements = {name: xt.Quadrupole(length=0.5) for name in left + right}
+    elements['ipd'] = xt.Marker()
+    line = xt.Line(elements=elements, element_names=left + ['ipd'] + right, particle_ref=xt.Particles(q0=charge))
+
+    # Reproduce a prepared line with the earlier linear waist expression and its installation record.
+    with monkeypatch.context() as patch:
+        patch.setattr(knobs, '_quadratic_waist_weights', lambda knob, layout: ())
+        assert knobs.install_ip_ax_knob(line, group, ip='ipd') == ['ipd_ax_corr']
+    assert knobs.install_ip_ay_knob(line, group, ip='ipd') == ['ipd_ay_corr']
+    entries = [e for e in group['knobs'][beam] if e['match_at'] == 'ipd']
+    batch = {'IP_WAIST': {**group, 'knobs': {beam: entries}}}
+    controls = set(line.vars.keys())
+    knobs.check_lattice_knobs(line, batch)
+    assert set(line.vars.keys()) == controls
+    assert knobs.install_knobs(line, batch)['ip_waist'] == ['ipd_ax_corr', 'ipd_ay_corr']
+    knobs.install_ip_ax_knob(line, group, ip='ipd')
+    assert line['on_ip_waist_corr'] == line['ipd_ax_corr'] == line['ipd_ay_corr'] == 0.
+    for entry in entries:
+        assert (entry['entrance'], entry['exit']) == (left[0], right[-1])
+        assert {t['elements'] for t in entry['targets']} == set(hosts)
+    for x, y, gate in ((.001, -.0005, 0.), (.001, -.0005, 1.), (-.001, 0., 1.), (.0005, 0., .5)):
+        line['ipd_ax_corr'], line['ipd_ay_corr'], line['on_ip_waist_corr'] = x, y, gate
+        expected = dict.fromkeys(hosts, 0.)
+        for entry, shift in zip(entries, (x, y), strict=True):
+            for t in entry['targets']:
+                curve = t['quadratic_weight'] if entry['component'] == 'ax' else 0.
+                expected[t['elements']] += gate * (t['weight']['value'] * shift + curve * shift**2)
+        np.testing.assert_allclose([line[m].k1 * line[m].length for m in hosts],
+                                   [expected[m] for m in hosts], rtol=1e-12, atol=1e-15)
+
+
 def test_nominal_waists_and_closure_at_all_four_ips():
-    line, recipe = native_line_and_recipe()
+    line, recipe = native_line(), ip_recipe()
     section = recipe['IP_WAIST']
     reference = twiss(line)
     assert set(ips(section)) == {'ipa', 'ipd', 'ipg', 'ipj'}
@@ -80,7 +106,7 @@ def test_nominal_waists_and_closure_at_all_four_ips():
 
 
 def test_individual_waist_shift_match_and_reinstall(tmp_path, monkeypatch):
-    line, recipe = native_line_and_recipe()
+    line, recipe = native_line(), ip_recipe()
     section = recipe['IP_WAIST']
     ip = 'ipa'  # The segment crosses the tracking origin.
     entry = ip_entry(section, ip, 'ax')
@@ -102,8 +128,13 @@ def test_individual_waist_shift_match_and_reinstall(tmp_path, monkeypatch):
     assert set(line.vars.keys()) == original_controls
 
     # Match from this seed directly, then keep the horizontal knob active while fitting vertical.
-    line.ref['qd0al.3'].k1 += 3e-8
-    knobs.match_ip_ax_knob(line, recipe, ip=ip)
+    line.ref['qd0al.3.p'].k1 += 3e-8
+    fit = knobs.match_ip_ax_knob(line, recipe, ip=ip, amplitude=5e-4)[ip]['weights']
+    linear = [t['weight']['name'] for t in entry['targets']]
+    quadratic = [name + '_quadratic' for name in linear]
+    assert set(fit) == set(linear + quadratic)
+    assert all(line[name] == fit[name] for name in fit)
+    assert any(fit[name] != 0. for name in quadratic)
     assert all(w['weight']['name'] + '_offset' not in line.vars for w in entry['targets'])
     assert ay not in line.vars and 'ipd_ax_corr' not in line.vars
     assert line[switch] == 0.

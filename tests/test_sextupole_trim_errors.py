@@ -13,8 +13,8 @@ import knobs
 from lattice_io import read_yaml
 
 
-def make_model(charge=1., *, install_coupling=True, install_ramp=True, install_static=True):
-    path = Path(__file__).resolve().parents[1] / 'model_definitions/LCC_107.0.3/z/errors/fccee_z_errors.yaml'
+def make_model(charge=1., *, install_coupling=True, install_static=True):
+    path = Path(__file__).resolve().parents[1] / 'model_definitions/LCC_108.4.0/z/errors/fccee_z_errors.yaml'
     response = read_yaml(path)['SKEW_TRIM_COIL_INDUCED_ERRORS']
     env = xt.Environment()
     rigidity = 45.6e9 / c
@@ -35,8 +35,6 @@ def make_model(charge=1., *, install_coupling=True, install_ramp=True, install_s
         SKEW_TRIM_COIL_INDUCED_ERRORS=deepcopy(response))
     if install_static:
         errors.install_errors(line, definitions, mapping)
-    if install_ramp:
-        knobs.install_nonlinear_switch(line)
     if install_coupling:
         knobs.install_coupling_knobs(line)
     return line, definitions, mapping
@@ -50,10 +48,10 @@ def expected_response(family, current, field):
     u = bounded / 3.1
     if family == 'SF':
         b1 = np.clip(-5.98 * u**2 - 3.12 * u**4, -9.05, 0.)
-        bounds = (-458.398, 458.353)
+        bounds = (-400., 400.)
     else:
-        b1 = np.clip(-6.73 * u**2 - 78.01 * u**4 + 40.4 * u**6, -44.32, 0.)
-        bounds = (-818.801, 818.756)
+        b1 = np.clip(-7.2 * u**2 - 77.4 * u**4 + 40.7 * u**6, -44.3, 0.)
+        bounds = (-800., 800.)
     a4 = np.clip(-3460 * bounded / abs(field) - .0225, *bounds)
     return b1, a4
 
@@ -63,6 +61,45 @@ def set_current(line, row, current):
     command = .043 * current * float(line[row['element_name']].length) / rigidity
     line[row['knob']] = command
     return command
+
+
+@pytest.mark.parametrize('charge', [1., -1.])
+@pytest.mark.parametrize('mode, energy, current, sf, sd', [
+    # Figure 2 markers: (reference gradient [T/m²], induced b1, |a4|).
+    ('z', 45.6, 2.58, (23.4, -5.7, 381), (13.1, -28.6, 683)),
+    ('w', 80.0, 4.66, (60.1, -1.0, 270), (21.6, -29.8, 744)),
+    ('h', 120., 6.67, (262.3, .50, 86), (241.9, .61, 97)),
+    ('t', 182.5, 10.07, (417.9, 6.6, 81), (370.8, 3.43, 94)),
+])
+def test_108_trim_fields_follow_each_modes_plotted_curves(charge, mode, energy, current, sf, sd):
+    line, _, mapping = make_model(charge, install_static=False)
+    line.particle_ref = xt.Particles(p0c=energy * 1e9, mass0=xt.ELECTRON_MASS_EV, q0=charge)
+    rigidity = energy * 1e9 / c
+    line['ksf1'], line['ksd1'] = 2 * sf[0] / rigidity, -2 * sd[0] / rigidity
+    line['sd'].length = .48
+    root = Path(__file__).resolve().parents[1] / 'model_definitions/LCC_108.4.0'
+    recipe = read_yaml(root / mode / 'errors' / f'fccee_{mode}_errors.yaml')
+    rows = errors.install_sextupole_trim_errors(line, recipe, mapping)
+    assert {row['calibration_family'] for row in rows} == {'SF', 'SD'}
+    assert line['on_error_field'] == 0.
+    line['on_coupling_corr'] = 1.
+    limit = recipe['SKEW_TRIM_COIL_INDUCED_ERRORS']['response_current_limit_A']
+    for row in rows:
+        _, b1, a4 = sf if row['calibration_family'] == 'SF' else sd
+        assert line[row['b1']] == 0.
+        assert line[row['a4']] == pytest.approx(-.0225)
+        for sign in (-1, 1):
+            set_current(line, row, sign * current)
+            assert line[row['current_A']] == pytest.approx(sign * current)
+            assert line[row['b1']] == pytest.approx(b1, rel=.04, abs=.08)
+            assert line[row['a4']] == pytest.approx(-sign * a4, rel=.05)
+            set_current(line, row, sign * limit)
+            at_limit = [line[row['b1']], line[row['a4']]]
+            if mode == 'z':
+                cap = 400 if row['calibration_family'] == 'SF' else 800
+                assert line[row['a4']] == pytest.approx(-sign * cap)
+            set_current(line, row, sign * 2 * limit)
+            assert [line[row['b1']], line[row['a4']]] == pytest.approx(at_limit)
 
 
 def expected_integrated(line, row):
@@ -190,17 +227,15 @@ def test_live_chromaticity_and_zero_main_are_safe(name, family):
     baseline[row['knob']] = command
     nominal = float(line[family])
     for changed in (nominal, nominal / 2, 0., -nominal, 1e-25, nominal):
-        for ramp in (1., .5, 0.):
-            for model in (line, baseline):
-                model['d' + family + '_chromaticity'] = changed - nominal
-                model['on_nonlinear'] = ramp
-            b1, a4, dipole, octupole = expected_integrated(line, row)
-            assert np.isfinite(line[row['b1']]) and np.isfinite(line[row['a4']])
-            assert line[row['b1']] == pytest.approx(b1)
-            assert line[row['a4']] == pytest.approx(a4)
-            assert line[name].knl[0] - baseline[name].knl[0] == pytest.approx(dipole, abs=1e-18, rel=1e-12)
-            assert line[name].ksl[3] - baseline[name].ksl[3] == pytest.approx(octupole, abs=1e-18, rel=1e-12)
-            assert line[name].ksl[1] == pytest.approx(2e-4 + command)
+        for model in (line, baseline):
+            model['d' + family + '_chromaticity'] = changed - nominal
+        b1, a4, dipole, octupole = expected_integrated(line, row)
+        assert np.isfinite(line[row['b1']]) and np.isfinite(line[row['a4']])
+        assert line[row['b1']] == pytest.approx(b1)
+        assert line[row['a4']] == pytest.approx(a4)
+        assert line[name].knl[0] - baseline[name].knl[0] == pytest.approx(dipole, abs=1e-18, rel=1e-12)
+        assert line[name].ksl[3] - baseline[name].ksl[3] == pytest.approx(octupole, abs=1e-18, rel=1e-12)
+        assert line[name].ksl[1] == pytest.approx(2e-4 + command)
 
 
 @pytest.mark.parametrize('sliced', [False, True])
@@ -456,30 +491,6 @@ def test_recheck_coil_response_inside_later_custom_field_factors(tmp_path):
         knobs.install_knob(line, definition, type='scale')
     np.testing.assert_allclose([line['sf'].knl[0], line['sf'].ksl[3]], [1.2 * before[0], .8 * before[1]])
     assert line[row['current_A']] == pytest.approx(.8)
-
-def test_coil_calibration_can_precede_the_nonlinear_master(tmp_path):
-    early, recipe, mapping = make_model(install_ramp=False)
-    standard, _, _ = make_model()
-    for line in (early, standard):
-        rows = errors.install_sextupole_trim_errors(line, recipe, mapping)
-        knobs.install_nonlinear_switch(line)
-        assert errors.install_sextupole_trim_errors(line, recipe, mapping) == rows
-        line['on_error_field'] = 1.
-        for row in rows:
-            set_current(line, row, .85)
-        assert_acyclic_dependencies(line)
-    early.to_json(tmp_path / 'early_coil.json')
-    early = xt.load(tmp_path / 'early_coil.json', with_progress=False)
-    knobs.install_nonlinear_switch(early)
-    for ramp in (0., .5, 1.):
-        early['on_nonlinear'] = standard['on_nonlinear'] = ramp
-        for row in rows:
-            name = row['element_name']
-            for control in ('b1', 'a4', 'current_A'):
-                assert early[row[control]] == pytest.approx(standard[row[control]])
-            for field, order in [('knl', 0), ('ksl', 1), ('ksl', 3)]:
-                assert getattr(early[name], field)[order] == pytest.approx(getattr(standard[name], field)[order])
-
 
 def test_shared_weighted_command_uses_each_hosts_physical_trim(tmp_path):
     line, definitions, mapping = make_model(install_coupling=False)

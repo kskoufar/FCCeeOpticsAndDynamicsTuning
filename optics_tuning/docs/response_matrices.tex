@@ -35,7 +35,7 @@ Gauss--Legendre integration and the propagation of optics inside a quadrupole.
 
 \code{prepare_reference} in \code{correction_workflow.py} prepares a common
 reference with errors off, correction trims zero, and nominal nonlinear
-strengths (\code{on_nonlinear=1}). It computes periodic 4D Twiss at
+strengths. It computes periodic 4D Twiss at
 \code{delta0=0} with chromatic quantities enabled. Correction is performed
 without radiation or tapering. All response builders use this clean reference;
 the resulting matrices remain fixed during correction, while residuals are

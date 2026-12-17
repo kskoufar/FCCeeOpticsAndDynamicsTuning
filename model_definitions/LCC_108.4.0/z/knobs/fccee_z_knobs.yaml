@@ -1,0 +1,2467 @@
+# LCC_108.4.0 at Z. {beam} selects p (positrons) or e (electrons).
+TUNE:
+  switch: on_tune_corr
+  knobs:
+    - knob_name: kqf2_tune_corr
+      targets:
+        - variables: kqf2.{beam}
+    - knob_name: kqd1_tune_corr
+      targets:
+        - variables: kqd1.{beam}
+
+CHROMATICITY:  # One trim per sextupole family. Additive values are in m^-3.
+  switch: on_chromaticity_corr
+  knobs:
+    - knob_name: ksf1_chromaticity_corr
+      targets:
+        - variables: ksf1.{beam}
+    - knob_name: ksf2_chromaticity_corr
+      targets:
+        - variables: ksf2.{beam}
+    - knob_name: ksd1_chromaticity_corr
+      targets:
+        - variables: ksd1.{beam}
+    - knob_name: ksd2_chromaticity_corr
+      targets:
+        - variables: ksd2.{beam}
+
+SECOND_ORDER_CHROMATICITY:  # Add a normal octupole trim [m^-4] to the selected quadrupoles.
+  switch: on_arc_octupole_corr
+  knobs:
+    - knob_name: dko_arc_f
+      targets:
+        - elements_controlled_by: kqf2.{beam}
+    - knob_name: dko_arc_d
+      targets:
+        - elements_controlled_by: kqd1.{beam}
+
+ORBIT:  # One steering trim [rad] per existing corrector on the selected line.
+  switch: on_orbit_corr
+  knobs:
+    - knob_name: orbit_corr_<element>_x
+      targets:
+        - elements: 'hcor_*'
+          field: knl[0]  # A positive horizontal kick subtracts from knl[0].
+    - knob_name: orbit_corr_<element>_y
+      targets:
+        - elements: 'vcor_*'
+          field: ksl[0]  # A positive vertical kick adds to ksl[0].
+
+OPTICS:  # Add a normal quadrupole trim to k1 [m^-2] at each selected magnet.
+  switch: on_optics_corr
+  knobs:
+    - knob_name: dk1_corr_optics_<element>
+      targets:
+        - element_type: Quadrupole
+
+COUPLING:  # Add an integrated skew-quadrupole trim [m^-1] at each sextupole.
+  switch: on_coupling_corr
+  knobs:
+    - knob_name: dk1sl_coupling_<element>
+      targets:
+        - element_type: Sextupole
+
+# IP vertical dispersion. Each signed pair shares one weight [m^-2].
+# p and e give the magnets and fitted weights in the selected beam’s tracking order.
+IP_DY:
+  switch: on_ip_dy_corr
+  knobs:
+    p:
+      - knob_name: ipa_dy_corr
+        match_at: ipa
+        exit: bpm_qf13r.0.p
+        targets:
+          - elements:
+              sdy2l.12.p: 1
+              sdy1l.12.p: -1
+            weight:
+              name: ipa_dy_weight_sdy_left
+              value: 0.58325908459
+          - elements:
+              sdy1r.0.p: 1
+              sdy2r.0.p: -1
+            weight:
+              name: ipa_dy_weight_sdy_right
+              value: -0.422569798083
+          - elements:
+              sfx1l.12.p: 1
+              sfx2l.12.p: -1
+            weight:
+              name: ipa_dy_weight_sfx_left
+              value: -0.0114504591924
+          - elements:
+              sfx1r.0.p: 1
+              sfx2r.0.p: -1
+            weight:
+              name: ipa_dy_weight_sfx_right
+              value: -0.00945167331377
+
+      - knob_name: ipd_dy_corr
+        match_at: ipd
+        exit: bpm_qf13r.1.p
+        targets:
+          - elements:
+              sdy2l.0.p: 1
+              sdy1l.0.p: -1
+            weight:
+              name: ipd_dy_weight_sdy_left
+              value: 0.583258047626
+          - elements:
+              sdy1r.4.p: 1
+              sdy2r.4.p: -1
+            weight:
+              name: ipd_dy_weight_sdy_right
+              value: -0.422569411702
+          - elements:
+              sfx1l.0.p: 1
+              sfx2l.0.p: -1
+            weight:
+              name: ipd_dy_weight_sfx_left
+              value: -0.0114554551858
+          - elements:
+              sfx1r.4.p: 1
+              sfx2r.4.p: -1
+            weight:
+              name: ipd_dy_weight_sfx_right
+              value: -0.00945046625515
+
+      - knob_name: ipg_dy_corr
+        match_at: ipg
+        exit: bpm_qf13r.2.p
+        targets:
+          - elements:
+              sdy2l.4.p: 1
+              sdy1l.4.p: -1
+            weight:
+              name: ipg_dy_weight_sdy_left
+              value: 0.5832587299
+          - elements:
+              sdy1r.8.p: 1
+              sdy2r.8.p: -1
+            weight:
+              name: ipg_dy_weight_sdy_right
+              value: -0.422569431014
+          - elements:
+              sfx1l.4.p: 1
+              sfx2l.4.p: -1
+            weight:
+              name: ipg_dy_weight_sfx_left
+              value: -0.0114490821631
+          - elements:
+              sfx1r.8.p: 1
+              sfx2r.8.p: -1
+            weight:
+              name: ipg_dy_weight_sfx_right
+              value: -0.00945194160206
+
+      - knob_name: ipj_dy_corr
+        match_at: ipj
+        exit: bpm_qf13r.3.p
+        targets:
+          - elements:
+              sdy2l.8.p: 1
+              sdy1l.8.p: -1
+            weight:
+              name: ipj_dy_weight_sdy_left
+              value: 0.58325778923
+          - elements:
+              sdy1r.12.p: 1
+              sdy2r.12.p: -1
+            weight:
+              name: ipj_dy_weight_sdy_right
+              value: -0.422569086228
+          - elements:
+              sfx1l.8.p: 1
+              sfx2l.8.p: -1
+            weight:
+              name: ipj_dy_weight_sfx_left
+              value: -0.0114539394968
+          - elements:
+              sfx1r.12.p: 1
+              sfx2r.12.p: -1
+            weight:
+              name: ipj_dy_weight_sfx_right
+              value: -0.00945086381123
+
+    e:
+      - knob_name: ipa_dy_corr
+        match_at: ipa
+        exit: bpm_qf13r.0.e
+        targets:
+          - elements:
+              sdy2l.12.e: 1
+              sdy1l.12.e: -1
+            weight:
+              name: ipa_dy_weight_sdy_left
+              value: -0.583258138881
+          - elements:
+              sdy1r.0.e: 1
+              sdy2r.0.e: -1
+            weight:
+              name: ipa_dy_weight_sdy_right
+              value: 0.422569467826
+          - elements:
+              sfx1l.12.e: 1
+              sfx2l.12.e: -1
+            weight:
+              name: ipa_dy_weight_sfx_left
+              value: 0.0114555421595
+          - elements:
+              sfx1r.0.e: 1
+              sfx2r.0.e: -1
+            weight:
+              name: ipa_dy_weight_sfx_right
+              value: 0.00945054660518
+
+      - knob_name: ipd_dy_corr
+        match_at: ipd
+        exit: bpm_qf13r.3.e
+        targets:
+          - elements:
+              sdy2l.8.e: 1
+              sdy1l.8.e: -1
+            weight:
+              name: ipd_dy_weight_sdy_left
+              value: -0.583259049678
+          - elements:
+              sdy1r.12.e: 1
+              sdy2r.12.e: -1
+            weight:
+              name: ipd_dy_weight_sdy_right
+              value: 0.42256979721
+          - elements:
+              sfx1l.8.e: 1
+              sfx2l.8.e: -1
+            weight:
+              name: ipd_dy_weight_sfx_left
+              value: 0.0114504960344
+          - elements:
+              sfx1r.12.e: 1
+              sfx2r.12.e: -1
+            weight:
+              name: ipd_dy_weight_sfx_right
+              value: 0.00945154977034
+
+      - knob_name: ipg_dy_corr
+        match_at: ipg
+        exit: bpm_qf13r.2.e
+        targets:
+          - elements:
+              sdy2l.4.e: 1
+              sdy1l.4.e: -1
+            weight:
+              name: ipg_dy_weight_sdy_left
+              value: -0.583257869735
+          - elements:
+              sdy1r.8.e: 1
+              sdy2r.8.e: -1
+            weight:
+              name: ipg_dy_weight_sdy_right
+              value: 0.422569107361
+          - elements:
+              sfx1l.4.e: 1
+              sfx2l.4.e: -1
+            weight:
+              name: ipg_dy_weight_sfx_left
+              value: 0.0114534218359
+          - elements:
+              sfx1r.8.e: 1
+              sfx2r.8.e: -1
+            weight:
+              name: ipg_dy_weight_sfx_right
+              value: 0.0094509801197
+
+      - knob_name: ipj_dy_corr
+        match_at: ipj
+        exit: bpm_qf13r.1.e
+        targets:
+          - elements:
+              sdy2l.0.e: 1
+              sdy1l.0.e: -1
+            weight:
+              name: ipj_dy_weight_sdy_left
+              value: -0.583258629556
+          - elements:
+              sdy1r.4.e: 1
+              sdy2r.4.e: -1
+            weight:
+              name: ipj_dy_weight_sdy_right
+              value: 0.422569391328
+          - elements:
+              sfx1l.0.e: 1
+              sfx2l.0.e: -1
+            weight:
+              name: ipj_dy_weight_sfx_left
+              value: 0.0114495633949
+          - elements:
+              sfx1r.4.e: 1
+              sfx2r.4.e: -1
+            weight:
+              name: ipj_dy_weight_sfx_right
+              value: 0.00945183743239
+
+# IP vertical dispersion slope at fixed dy. Each signed pair shares one weight [m^-1] per unit dpy.
+IP_DPY:
+  switch: on_ip_dpy_corr
+  knobs:
+    p:
+      - knob_name: ipa_dpy_corr
+        match_at: ipa
+        exit: bpm_qf13r.0.p
+        targets:
+          - elements:
+              sdy2l.12.p: 1
+              sdy1l.12.p: -1
+            weight:
+              name: ipa_dpy_weight_sdy_left
+              value: 0.00476959738169
+          - elements:
+              sdy1r.0.p: 1
+              sdy2r.0.p: -1
+            weight:
+              name: ipa_dpy_weight_sdy_right
+              value: 0.00277855605701
+          - elements:
+              sfx1l.12.p: 1
+              sfx2l.12.p: -1
+            weight:
+              name: ipa_dpy_weight_sfx_left
+              value: 0.0518916173319
+          - elements:
+              sfx1r.0.p: 1
+              sfx2r.0.p: -1
+            weight:
+              name: ipa_dpy_weight_sfx_right
+              value: -0.0250184180449
+
+      - knob_name: ipd_dpy_corr
+        match_at: ipd
+        exit: bpm_qf13r.1.p
+        targets:
+          - elements:
+              sdy2l.0.p: 1
+              sdy1l.0.p: -1
+            weight:
+              name: ipd_dpy_weight_sdy_left
+              value: 0.00476958829262
+          - elements:
+              sdy1r.4.p: 1
+              sdy2r.4.p: -1
+            weight:
+              name: ipd_dpy_weight_sdy_right
+              value: 0.00277855348519
+          - elements:
+              sfx1l.0.p: 1
+              sfx2l.0.p: -1
+            weight:
+              name: ipd_dpy_weight_sfx_left
+              value: 0.0518915439822
+          - elements:
+              sfx1r.4.p: 1
+              sfx2r.4.p: -1
+            weight:
+              name: ipd_dpy_weight_sfx_right
+              value: -0.0250184170131
+
+      - knob_name: ipg_dpy_corr
+        match_at: ipg
+        exit: bpm_qf13r.2.p
+        targets:
+          - elements:
+              sdy2l.4.p: 1
+              sdy1l.4.p: -1
+            weight:
+              name: ipg_dpy_weight_sdy_left
+              value: 0.00476959415736
+          - elements:
+              sdy1r.8.p: 1
+              sdy2r.8.p: -1
+            weight:
+              name: ipg_dpy_weight_sdy_right
+              value: 0.00277855364913
+          - elements:
+              sfx1l.4.p: 1
+              sfx2l.4.p: -1
+            weight:
+              name: ipg_dpy_weight_sfx_left
+              value: 0.0518916006423
+          - elements:
+              sfx1r.8.p: 1
+              sfx2r.8.p: -1
+            weight:
+              name: ipg_dpy_weight_sfx_right
+              value: -0.0250184108031
+
+      - knob_name: ipj_dpy_corr
+        match_at: ipj
+        exit: bpm_qf13r.3.p
+        targets:
+          - elements:
+              sdy2l.8.p: 1
+              sdy1l.8.p: -1
+            weight:
+              name: ipj_dpy_weight_sdy_left
+              value: 0.00476958660375
+          - elements:
+              sdy1r.12.p: 1
+              sdy2r.12.p: -1
+            weight:
+              name: ipj_dpy_weight_sdy_right
+              value: 0.00277855135713
+          - elements:
+              sfx1l.8.p: 1
+              sfx2l.8.p: -1
+            weight:
+              name: ipj_dpy_weight_sfx_left
+              value: 0.0518915422916
+          - elements:
+              sfx1r.12.p: 1
+              sfx2r.12.p: -1
+            weight:
+              name: ipj_dpy_weight_sfx_right
+              value: -0.0250184098743
+
+    e:
+      - knob_name: ipa_dpy_corr
+        match_at: ipa
+        exit: bpm_qf13r.0.e
+        targets:
+          - elements:
+              sdy2l.12.e: 1
+              sdy1l.12.e: -1
+            weight:
+              name: ipa_dpy_weight_sdy_left
+              value: -0.00476958978243
+          - elements:
+              sdy1r.0.e: 1
+              sdy2r.0.e: -1
+            weight:
+              name: ipa_dpy_weight_sdy_right
+              value: -0.00277855385695
+          - elements:
+              sfx1l.12.e: 1
+              sfx2l.12.e: -1
+            weight:
+              name: ipa_dpy_weight_sfx_left
+              value: -0.0518915566083
+          - elements:
+              sfx1r.0.e: 1
+              sfx2r.0.e: -1
+            weight:
+              name: ipa_dpy_weight_sfx_right
+              value: 0.0250184175726
+
+      - knob_name: ipd_dpy_corr
+        match_at: ipd
+        exit: bpm_qf13r.3.e
+        targets:
+          - elements:
+              sdy2l.8.e: 1
+              sdy1l.8.e: -1
+            weight:
+              name: ipd_dpy_weight_sdy_left
+              value: -0.00476959685867
+          - elements:
+              sdy1r.12.e: 1
+              sdy2r.12.e: -1
+            weight:
+              name: ipd_dpy_weight_sdy_right
+              value: -0.00277855605022
+          - elements:
+              sfx1l.8.e: 1
+              sfx2l.8.e: -1
+            weight:
+              name: ipd_dpy_weight_sfx_left
+              value: -0.0518916113272
+          - elements:
+              sfx1r.12.e: 1
+              sfx2r.12.e: -1
+            weight:
+              name: ipd_dpy_weight_sfx_right
+              value: 0.0250184185633
+
+      - knob_name: ipg_dpy_corr
+        match_at: ipg
+        exit: bpm_qf13r.2.e
+        targets:
+          - elements:
+              sdy2l.4.e: 1
+              sdy1l.4.e: -1
+            weight:
+              name: ipg_dpy_weight_sdy_left
+              value: -0.00476958713686
+          - elements:
+              sdy1r.8.e: 1
+              sdy2r.8.e: -1
+            weight:
+              name: ipg_dpy_weight_sdy_right
+              value: -0.00277855149674
+          - elements:
+              sfx1l.4.e: 1
+              sfx2l.4.e: -1
+            weight:
+              name: ipg_dpy_weight_sfx_left
+              value: -0.0518915465077
+          - elements:
+              sfx1r.8.e: 1
+              sfx2r.8.e: -1
+            weight:
+              name: ipg_dpy_weight_sfx_right
+              value: 0.0250184097042
+
+      - knob_name: ipj_dpy_corr
+        match_at: ipj
+        exit: bpm_qf13r.1.e
+        targets:
+          - elements:
+              sdy2l.0.e: 1
+              sdy1l.0.e: -1
+            weight:
+              name: ipj_dpy_weight_sdy_left
+              value: -0.00476959338805
+          - elements:
+              sdy1r.4.e: 1
+              sdy2r.4.e: -1
+            weight:
+              name: ipj_dpy_weight_sdy_right
+              value: -0.0027785533853
+          - elements:
+              sfx1l.0.e: 1
+              sfx2l.0.e: -1
+            weight:
+              name: ipj_dpy_weight_sfx_left
+              value: -0.0518915950435
+          - elements:
+              sfx1r.4.e: 1
+              sfx2r.4.e: -1
+            weight:
+              name: ipj_dpy_weight_sfx_right
+              value: 0.0250184105994
+
+# IP coupling. Real and imaginary f1001 shifts use the same eight skew trims with separate weights [m^-1].
+# Left trims use SCRABL, QF19L, QD18L and QD16L. The right trims use QD0AR, QF17R, QF19R and SCRABR.
+# The fits hold f1010 at its starting value and target closure of both terms at the downstream BPM.
+# Nominal 4D calibration at +/-1e-4. The model assumes independent skew trims on the quadrupoles.
+IP_F1001:
+  switch: on_ip_f1001_corr
+  knobs:
+    p:
+      - knob_name: ipa_f1001_re_corr
+        match_at: ipa
+        component: real
+        exit: bpm_qd10m.0.p
+        targets:
+          - elements: qf19l.3.p
+            weight:
+              name: ipa_f1001_re_weight_qf19_left
+              value: 2.15715702551
+          - elements: qd0ar.0.p
+            weight:
+              name: ipa_f1001_re_weight_qd0_right
+              value: -0.0266548743791
+          - elements: scrabl.12.p
+            weight:
+              name: ipa_f1001_re_weight_scrab_left
+              value: -0.530505741452
+          - elements: scrabr.0.p
+            weight:
+              name: ipa_f1001_re_weight_scrab_right
+              value: -0.240974023234
+          - elements: qd16l.3.p
+            weight:
+              name: ipa_f1001_re_weight_qd16_left
+              value: 0.493927143397
+          - elements: qf17r.0.p
+            weight:
+              name: ipa_f1001_re_weight_qf17_right
+              value: -0.037499755926
+          - elements: qd18l.3.p
+            weight:
+              name: ipa_f1001_re_weight_qd18_left
+              value: -2.21759099387
+          - elements: qf19r.0.p
+            weight:
+              name: ipa_f1001_re_weight_qf19_right
+              value: 0.281632682392
+
+      - knob_name: ipa_f1001_im_corr
+        match_at: ipa
+        component: imag
+        exit: bpm_qd10m.0.p
+        targets:
+          - elements: scrabl.12.p
+            weight:
+              name: ipa_f1001_im_weight_scrab_left
+              value: 2.05509806612
+          - elements: scrabr.0.p
+            weight:
+              name: ipa_f1001_im_weight_scrab_right
+              value: 0.175822188099
+          - elements: qf19l.3.p
+            weight:
+              name: ipa_f1001_im_weight_qf19_left
+              value: -4.18858380785
+          - elements: qd0ar.0.p
+            weight:
+              name: ipa_f1001_im_weight_qd0_right
+              value: 0.0046041074348
+          - elements: qd16l.3.p
+            weight:
+              name: ipa_f1001_im_weight_qd16_left
+              value: 0.507217357165
+          - elements: qf17r.0.p
+            weight:
+              name: ipa_f1001_im_weight_qf17_right
+              value: 0.115400474273
+          - elements: qd18l.3.p
+            weight:
+              name: ipa_f1001_im_weight_qd18_left
+              value: 2.21302173864
+          - elements: qf19r.0.p
+            weight:
+              name: ipa_f1001_im_weight_qf19_right
+              value: -0.245176260575
+
+      - knob_name: ipd_f1001_re_corr
+        match_at: ipd
+        component: real
+        exit: bpm_qd10m.2.p
+        targets:
+          - elements: qf19l.0.p
+            weight:
+              name: ipd_f1001_re_weight_qf19_left
+              value: 2.15714440066
+          - elements: qd0ar.1.p
+            weight:
+              name: ipd_f1001_re_weight_qd0_right
+              value: -0.026655510064
+          - elements: scrabl.0.p
+            weight:
+              name: ipd_f1001_re_weight_scrab_left
+              value: -0.530484027382
+          - elements: scrabr.4.p
+            weight:
+              name: ipd_f1001_re_weight_scrab_right
+              value: -0.240979065874
+          - elements: qd16l.0.p
+            weight:
+              name: ipd_f1001_re_weight_qd16_left
+              value: 0.493947986403
+          - elements: qf17r.1.p
+            weight:
+              name: ipd_f1001_re_weight_qf17_right
+              value: -0.0374995398461
+          - elements: qd18l.0.p
+            weight:
+              name: ipd_f1001_re_weight_qd18_left
+              value: -2.21761445088
+          - elements: qf19r.1.p
+            weight:
+              name: ipd_f1001_re_weight_qf19_right
+              value: 0.28163841728
+
+      - knob_name: ipd_f1001_im_corr
+        match_at: ipd
+        component: imag
+        exit: bpm_qd10m.2.p
+        targets:
+          - elements: scrabl.0.p
+            weight:
+              name: ipd_f1001_im_weight_scrab_left
+              value: 2.05505621459
+          - elements: scrabr.4.p
+            weight:
+              name: ipd_f1001_im_weight_scrab_right
+              value: 0.175833646992
+          - elements: qf19l.0.p
+            weight:
+              name: ipd_f1001_im_weight_qf19_left
+              value: -4.18857296294
+          - elements: qd0ar.1.p
+            weight:
+              name: ipd_f1001_im_weight_qd0_right
+              value: 0.00460571024508
+          - elements: qd16l.0.p
+            weight:
+              name: ipd_f1001_im_weight_qd16_left
+              value: 0.50716605344
+          - elements: qf17r.1.p
+            weight:
+              name: ipd_f1001_im_weight_qf17_right
+              value: 0.115399040749
+          - elements: qd18l.0.p
+            weight:
+              name: ipd_f1001_im_weight_qd18_left
+              value: 2.21309016801
+          - elements: qf19r.1.p
+            weight:
+              name: ipd_f1001_im_weight_qf19_right
+              value: -0.245187779952
+
+      - knob_name: ipg_f1001_re_corr
+        match_at: ipg
+        component: real
+        exit: bpm_qd10m.4.p
+        targets:
+          - elements: qf19l.1.p
+            weight:
+              name: ipg_f1001_re_weight_qf19_left
+              value: 2.15715620191
+          - elements: qd0ar.2.p
+            weight:
+              name: ipg_f1001_re_weight_qd0_right
+              value: -0.0266555041071
+          - elements: scrabl.4.p
+            weight:
+              name: ipg_f1001_re_weight_scrab_left
+              value: -0.530490783053
+          - elements: scrabr.8.p
+            weight:
+              name: ipg_f1001_re_weight_scrab_right
+              value: -0.240979685702
+          - elements: qd16l.1.p
+            weight:
+              name: ipg_f1001_re_weight_qd16_left
+              value: 0.493945574422
+          - elements: qf17r.2.p
+            weight:
+              name: ipg_f1001_re_weight_qf17_right
+              value: -0.0374999470459
+          - elements: qd18l.1.p
+            weight:
+              name: ipg_f1001_re_weight_qd18_left
+              value: -2.21761916022
+          - elements: qf19r.2.p
+            weight:
+              name: ipg_f1001_re_weight_qf19_right
+              value: 0.281639073306
+
+      - knob_name: ipg_f1001_im_corr
+        match_at: ipg
+        component: imag
+        exit: bpm_qd10m.4.p
+        targets:
+          - elements: scrabl.4.p
+            weight:
+              name: ipg_f1001_im_weight_scrab_left
+              value: 2.05503038536
+          - elements: scrabr.8.p
+            weight:
+              name: ipg_f1001_im_weight_scrab_right
+              value: 0.175823243668
+          - elements: qf19l.1.p
+            weight:
+              name: ipg_f1001_im_weight_qf19_left
+              value: -4.18847752656
+          - elements: qd0ar.2.p
+            weight:
+              name: ipg_f1001_im_weight_qd0_right
+              value: 0.00460469127591
+          - elements: qd16l.1.p
+            weight:
+              name: ipg_f1001_im_weight_qd16_left
+              value: 0.507182834071
+          - elements: qf17r.2.p
+            weight:
+              name: ipg_f1001_im_weight_qf17_right
+              value: 0.115397126375
+          - elements: qd18l.1.p
+            weight:
+              name: ipg_f1001_im_weight_qd18_left
+              value: 2.21299766773
+          - elements: qf19r.2.p
+            weight:
+              name: ipg_f1001_im_weight_qf19_right
+              value: -0.245175439118
+
+      - knob_name: ipj_f1001_re_corr
+        match_at: ipj
+        component: real
+        exit: bpm_qd10m.6.p
+        targets:
+          - elements: qf19l.2.p
+            weight:
+              name: ipj_f1001_re_weight_qf19_left
+              value: 2.15716002951
+          - elements: qd0ar.3.p
+            weight:
+              name: ipj_f1001_re_weight_qd0_right
+              value: -0.0266550550672
+          - elements: scrabl.8.p
+            weight:
+              name: ipj_f1001_re_weight_scrab_left
+              value: -0.530503743182
+          - elements: scrabr.12.p
+            weight:
+              name: ipj_f1001_re_weight_scrab_right
+              value: -0.240976267458
+          - elements: qd16l.2.p
+            weight:
+              name: ipj_f1001_re_weight_qd16_left
+              value: 0.493931071799
+          - elements: qf17r.3.p
+            weight:
+              name: ipj_f1001_re_weight_qf17_right
+              value: -0.0375003864187
+          - elements: qd18l.2.p
+            weight:
+              name: ipj_f1001_re_weight_qd18_left
+              value: -2.21759938066
+          - elements: qf19r.3.p
+            weight:
+              name: ipj_f1001_re_weight_qf19_right
+              value: 0.281635492653
+
+      - knob_name: ipj_f1001_im_corr
+        match_at: ipj
+        component: imag
+        exit: bpm_qd10m.6.p
+        targets:
+          - elements: scrabl.8.p
+            weight:
+              name: ipj_f1001_im_weight_scrab_left
+              value: 2.05507089416
+          - elements: scrabr.12.p
+            weight:
+              name: ipj_f1001_im_weight_scrab_right
+              value: 0.17582202487
+          - elements: qf19l.2.p
+            weight:
+              name: ipj_f1001_im_weight_qf19_left
+              value: -4.18853074012
+          - elements: qd0ar.3.p
+            weight:
+              name: ipj_f1001_im_weight_qd0_right
+              value: 0.00460422206749
+          - elements: qd16l.2.p
+            weight:
+              name: ipj_f1001_im_weight_qd16_left
+              value: 0.507209034099
+          - elements: qf17r.3.p
+            weight:
+              name: ipj_f1001_im_weight_qf17_right
+              value: 0.115399480441
+          - elements: qd18l.2.p
+            weight:
+              name: ipj_f1001_im_weight_qd18_left
+              value: 2.2129963343
+          - elements: qf19r.3.p
+            weight:
+              name: ipj_f1001_im_weight_qf19_right
+              value: -0.245175506491
+
+    e:
+      - knob_name: ipa_f1001_re_corr
+        match_at: ipa
+        component: real
+        exit: bpm_qd10m.0.e
+        targets:
+          - elements: qf19l.3.e
+            weight:
+              name: ipa_f1001_re_weight_qf19_left
+              value: 2.15716165648
+          - elements: qd0ar.0.e
+            weight:
+              name: ipa_f1001_re_weight_qd0_right
+              value: -0.0266556785639
+          - elements: scrabl.12.e
+            weight:
+              name: ipa_f1001_re_weight_scrab_left
+              value: -0.530488202749
+          - elements: scrabr.0.e
+            weight:
+              name: ipa_f1001_re_weight_scrab_right
+              value: -0.240980562109
+          - elements: qd16l.3.e
+            weight:
+              name: ipa_f1001_re_weight_qd16_left
+              value: 0.493951488667
+          - elements: qf17r.0.e
+            weight:
+              name: ipa_f1001_re_weight_qf17_right
+              value: -0.0374995178562
+          - elements: qd18l.3.e
+            weight:
+              name: ipa_f1001_re_weight_qd18_left
+              value: -2.21763211571
+          - elements: qf19r.0.e
+            weight:
+              name: ipa_f1001_re_weight_qf19_right
+              value: 0.281640016874
+
+      - knob_name: ipa_f1001_im_corr
+        match_at: ipa
+        component: imag
+        exit: bpm_qd10m.0.e
+        targets:
+          - elements: scrabl.12.e
+            weight:
+              name: ipa_f1001_im_weight_scrab_left
+              value: 2.05506924079
+          - elements: scrabr.0.e
+            weight:
+              name: ipa_f1001_im_weight_scrab_right
+              value: 0.175834553048
+          - elements: qf19l.3.e
+            weight:
+              name: ipa_f1001_im_weight_qf19_left
+              value: -4.18859876814
+          - elements: qd0ar.0.e
+            weight:
+              name: ipa_f1001_im_weight_qd0_right
+              value: 0.00460571271028
+          - elements: qd16l.3.e
+            weight:
+              name: ipa_f1001_im_weight_qd16_left
+              value: 0.507169772018
+          - elements: qf17r.0.e
+            weight:
+              name: ipa_f1001_im_weight_qf17_right
+              value: 0.115399846856
+          - elements: qd18l.3.e
+            weight:
+              name: ipa_f1001_im_weight_qd18_left
+              value: 2.21310292141
+          - elements: qf19r.0.e
+            weight:
+              name: ipa_f1001_im_weight_qf19_right
+              value: -0.245189219828
+
+      - knob_name: ipd_f1001_re_corr
+        match_at: ipd
+        component: real
+        exit: bpm_qd10m.6.e
+        targets:
+          - elements: qf19l.2.e
+            weight:
+              name: ipd_f1001_re_weight_qf19_left
+              value: 2.15714459975
+          - elements: qd0ar.3.e
+            weight:
+              name: ipd_f1001_re_weight_qd0_right
+              value: -0.0266549276871
+          - elements: scrabl.8.e
+            weight:
+              name: ipd_f1001_re_weight_scrab_left
+              value: -0.530498392662
+          - elements: scrabr.12.e
+            weight:
+              name: ipd_f1001_re_weight_scrab_right
+              value: -0.24097457931
+          - elements: qd16l.2.e
+            weight:
+              name: ipd_f1001_re_weight_qd16_left
+              value: 0.493930168312
+          - elements: qf17r.3.e
+            weight:
+              name: ipd_f1001_re_weight_qf17_right
+              value: -0.0374998569702
+          - elements: qd18l.2.e
+            weight:
+              name: ipd_f1001_re_weight_qd18_left
+              value: -2.21758692878
+          - elements: qf19r.3.e
+            weight:
+              name: ipd_f1001_re_weight_qf19_right
+              value: 0.281633340306
+
+      - knob_name: ipd_f1001_im_corr
+        match_at: ipd
+        component: imag
+        exit: bpm_qd10m.6.e
+        targets:
+          - elements: scrabl.8.e
+            weight:
+              name: ipd_f1001_im_weight_scrab_left
+              value: 2.05511031314
+          - elements: scrabr.12.e
+            weight:
+              name: ipd_f1001_im_weight_scrab_right
+              value: 0.175823696574
+          - elements: qf19l.2.e
+            weight:
+              name: ipd_f1001_im_weight_qf19_left
+              value: -4.18861164383
+          - elements: qd0ar.3.e
+            weight:
+              name: ipd_f1001_im_weight_qd0_right
+              value: 0.00460420543372
+          - elements: qd16l.2.e
+            weight:
+              name: ipd_f1001_im_weight_qd16_left
+              value: 0.507218869172
+          - elements: qf17r.3.e
+            weight:
+              name: ipd_f1001_im_weight_qf17_right
+              value: 0.115401124594
+          - elements: qd18l.2.e
+            weight:
+              name: ipd_f1001_im_weight_qd18_left
+              value: 2.21303914392
+          - elements: qf19r.3.e
+            weight:
+              name: ipd_f1001_im_weight_qf19_right
+              value: -0.245178275745
+
+      - knob_name: ipg_f1001_re_corr
+        match_at: ipg
+        component: real
+        exit: bpm_qd10m.4.e
+        targets:
+          - elements: qf19l.1.e
+            weight:
+              name: ipg_f1001_re_weight_qf19_left
+              value: 2.15715356068
+          - elements: qd0ar.2.e
+            weight:
+              name: ipg_f1001_re_weight_qd0_right
+              value: -0.0266551057535
+          - elements: scrabl.4.e
+            weight:
+              name: ipg_f1001_re_weight_scrab_left
+              value: -0.530498800389
+          - elements: scrabr.8.e
+            weight:
+              name: ipg_f1001_re_weight_scrab_right
+              value: -0.240976298031
+          - elements: qd16l.1.e
+            weight:
+              name: ipg_f1001_re_weight_qd16_left
+              value: 0.49393414377
+          - elements: qf17r.2.e
+            weight:
+              name: ipg_f1001_re_weight_qf17_right
+              value: -0.0375000033607
+          - elements: qd18l.1.e
+            weight:
+              name: ipg_f1001_re_weight_qd18_left
+              value: -2.21759950032
+          - elements: qf19r.2.e
+            weight:
+              name: ipg_f1001_re_weight_qf19_right
+              value: 0.281635313265
+
+      - knob_name: ipg_f1001_im_corr
+        match_at: ipg
+        component: imag
+        exit: bpm_qd10m.4.e
+        targets:
+          - elements: scrabl.4.e
+            weight:
+              name: ipg_f1001_im_weight_scrab_left
+              value: 2.05509016333
+          - elements: scrabr.8.e
+            weight:
+              name: ipg_f1001_im_weight_scrab_right
+              value: 0.175823389391
+          - elements: qf19l.1.e
+            weight:
+              name: ipg_f1001_im_weight_qf19_left
+              value: -4.18857627099
+          - elements: qd0ar.2.e
+            weight:
+              name: ipg_f1001_im_weight_qd0_right
+              value: 0.00460429253019
+          - elements: qd16l.1.e
+            weight:
+              name: ipg_f1001_im_weight_qd16_left
+              value: 0.507210635509
+          - elements: qf17r.2.e
+            weight:
+              name: ipg_f1001_im_weight_qf17_right
+              value: 0.115400205889
+          - elements: qd18l.1.e
+            weight:
+              name: ipg_f1001_im_weight_qd18_left
+              value: 2.21302632592
+          - elements: qf19r.2.e
+            weight:
+              name: ipg_f1001_im_weight_qf19_right
+              value: -0.245177404493
+
+      - knob_name: ipj_f1001_re_corr
+        match_at: ipj
+        component: real
+        exit: bpm_qd10m.2.e
+        targets:
+          - elements: qf19l.0.e
+            weight:
+              name: ipj_f1001_re_weight_qf19_left
+              value: 2.15714980529
+          - elements: qd0ar.1.e
+            weight:
+              name: ipj_f1001_re_weight_qd0_right
+              value: -0.0266556095755
+          - elements: scrabl.0.e
+            weight:
+              name: ipj_f1001_re_weight_scrab_left
+              value: -0.530484525034
+          - elements: scrabr.4.e
+            weight:
+              name: ipj_f1001_re_weight_scrab_right
+              value: -0.240980292119
+          - elements: qd16l.0.e
+            weight:
+              name: ipj_f1001_re_weight_qd16_left
+              value: 0.493950373667
+          - elements: qf17r.1.e
+            weight:
+              name: ipj_f1001_re_weight_qf17_right
+              value: -0.0374996397206
+          - elements: qd18l.0.e
+            weight:
+              name: ipj_f1001_re_weight_qd18_left
+              value: -2.21762202165
+          - elements: qf19r.1.e
+            weight:
+              name: ipj_f1001_re_weight_qf19_right
+              value: 0.281639554858
+
+      - knob_name: ipj_f1001_im_corr
+        match_at: ipj
+        component: imag
+        exit: bpm_qd10m.2.e
+        targets:
+          - elements: scrabl.0.e
+            weight:
+              name: ipj_f1001_im_weight_scrab_left
+              value: 2.05504360005
+          - elements: scrabr.4.e
+            weight:
+              name: ipj_f1001_im_weight_scrab_right
+              value: 0.175824293722
+          - elements: qf19l.0.e
+            weight:
+              name: ipj_f1001_im_weight_qf19_left
+              value: -4.18850512181
+          - elements: qd0ar.1.e
+            weight:
+              name: ipj_f1001_im_weight_qd0_right
+              value: 0.0046047303392
+          - elements: qd16l.0.e
+            weight:
+              name: ipj_f1001_im_weight_qd16_left
+              value: 0.50718583881
+          - elements: qf17r.1.e
+            weight:
+              name: ipj_f1001_im_weight_qf17_right
+              value: 0.115397793192
+          - elements: qd18l.0.e
+            weight:
+              name: ipj_f1001_im_weight_qd18_left
+              value: 2.21301276076
+          - elements: qf19r.1.e
+            weight:
+              name: ipj_f1001_im_weight_qf19_right
+              value: -0.245176964722
+
+# IP_F1010 uses the same eight magnets as IP_F1001, with separate fitted weights for Re(f1010) and Im(f1010).
+# Weights [m^-1] from a nominal 4D fit at +/-1e-4. Targets: fixed f1001 at the IP and closure at the exit.
+IP_F1010:
+  switch: on_ip_f1010_corr
+  knobs:
+    p:
+      - knob_name: ipa_f1010_re_corr
+        match_at: ipa
+        component: real
+        exit: bpm_qd10m.0.p
+        targets:
+          - elements: qf19l.3.p
+            weight:
+              name: ipa_f1010_re_weight_qf19_left
+              value: 1.61123681974
+          - elements: qd0ar.0.p
+            weight:
+              name: ipa_f1010_re_weight_qd0_right
+              value: -0.0223539056967
+          - elements: scrabl.12.p
+            weight:
+              name: ipa_f1010_re_weight_scrab_left
+              value: -0.306718267674
+          - elements: scrabr.0.p
+            weight:
+              name: ipa_f1010_re_weight_scrab_right
+              value: -0.240676595733
+          - elements: qd16l.3.p
+            weight:
+              name: ipa_f1010_re_weight_qd16_left
+              value: 0.418890310771
+          - elements: qf17r.0.p
+            weight:
+              name: ipa_f1010_re_weight_qf17_right
+              value: -0.0375408998282
+          - elements: qd18l.3.p
+            weight:
+              name: ipa_f1010_re_weight_qd18_left
+              value: -1.80539597241
+          - elements: qf19r.0.p
+            weight:
+              name: ipa_f1010_re_weight_qf19_right
+              value: 0.281725097469
+
+      - knob_name: ipa_f1010_im_corr
+        match_at: ipa
+        component: imag
+        exit: bpm_qd10m.0.p
+        targets:
+          - elements: scrabl.12.p
+            weight:
+              name: ipa_f1010_im_weight_scrab_left
+              value: 2.04322181153
+          - elements: scrabr.0.p
+            weight:
+              name: ipa_f1010_im_weight_scrab_right
+              value: 0.164458224753
+          - elements: qf19l.3.p
+            weight:
+              name: ipa_f1010_im_weight_qf19_left
+              value: -4.18580513484
+          - elements: qd0ar.0.p
+            weight:
+              name: ipa_f1010_im_weight_qd0_right
+              value: 0.00459419495737
+          - elements: qd16l.3.p
+            weight:
+              name: ipa_f1010_im_weight_qd16_left
+              value: 0.507894543507
+          - elements: qf17r.0.p
+            weight:
+              name: ipa_f1010_im_weight_qf17_right
+              value: 0.115385268449
+          - elements: qd18l.3.p
+            weight:
+              name: ipa_f1010_im_weight_qd18_left
+              value: 2.21004239201
+          - elements: qf19r.0.p
+            weight:
+              name: ipa_f1010_im_weight_qf19_right
+              value: -0.245062279715
+
+      - knob_name: ipd_f1010_re_corr
+        match_at: ipd
+        component: real
+        exit: bpm_qd10m.2.p
+        targets:
+          - elements: qf19l.0.p
+            weight:
+              name: ipd_f1010_re_weight_qf19_left
+              value: 1.61137145002
+          - elements: qd0ar.1.p
+            weight:
+              name: ipd_f1010_re_weight_qd0_right
+              value: -0.0223547775334
+          - elements: scrabl.0.p
+            weight:
+              name: ipd_f1010_re_weight_scrab_left
+              value: -0.306768201528
+          - elements: scrabr.4.p
+            weight:
+              name: ipd_f1010_re_weight_scrab_right
+              value: -0.240686673024
+          - elements: qd16l.0.p
+            weight:
+              name: ipd_f1010_re_weight_qd16_left
+              value: 0.418897337237
+          - elements: qf17r.1.p
+            weight:
+              name: ipd_f1010_re_weight_qf17_right
+              value: -0.0375437133499
+          - elements: qd18l.0.p
+            weight:
+              name: ipd_f1010_re_weight_qd18_left
+              value: -1.80550046769
+          - elements: qf19r.1.p
+            weight:
+              name: ipd_f1010_re_weight_qf19_right
+              value: 0.28173717325
+
+      - knob_name: ipd_f1010_im_corr
+        match_at: ipd
+        component: imag
+        exit: bpm_qd10m.2.p
+        targets:
+          - elements: scrabl.0.p
+            weight:
+              name: ipd_f1010_im_weight_scrab_left
+              value: 2.04316813724
+          - elements: scrabr.4.p
+            weight:
+              name: ipd_f1010_im_weight_scrab_right
+              value: 0.164462327689
+          - elements: qf19l.0.p
+            weight:
+              name: ipd_f1010_im_weight_qf19_left
+              value: -4.18573860381
+          - elements: qd0ar.1.p
+            weight:
+              name: ipd_f1010_im_weight_qd0_right
+              value: 0.00459507591128
+          - elements: qd16l.0.p
+            weight:
+              name: ipd_f1010_im_weight_qd16_left
+              value: 0.507858021098
+          - elements: qf17r.1.p
+            weight:
+              name: ipd_f1010_im_weight_qf17_right
+              value: 0.115382836609
+          - elements: qd18l.0.p
+            weight:
+              name: ipd_f1010_im_weight_qd18_left
+              value: 2.21004946723
+          - elements: qf19r.1.p
+            weight:
+              name: ipd_f1010_im_weight_qf19_right
+              value: -0.245065699433
+
+      - knob_name: ipg_f1010_re_corr
+        match_at: ipg
+        component: real
+        exit: bpm_qd10m.4.p
+        targets:
+          - elements: qf19l.1.p
+            weight:
+              name: ipg_f1010_re_weight_qf19_left
+              value: 1.61133093712
+          - elements: qd0ar.2.p
+            weight:
+              name: ipg_f1010_re_weight_qd0_right
+              value: -0.0223547342214
+          - elements: scrabl.4.p
+            weight:
+              name: ipg_f1010_re_weight_scrab_left
+              value: -0.306749428162
+          - elements: scrabr.8.p
+            weight:
+              name: ipg_f1010_re_weight_scrab_right
+              value: -0.240685600883
+          - elements: qd16l.1.p
+            weight:
+              name: ipg_f1010_re_weight_qd16_left
+              value: 0.418900626018
+          - elements: qf17r.2.p
+            weight:
+              name: ipg_f1010_re_weight_qf17_right
+              value: -0.0375432549134
+          - elements: qd18l.1.p
+            weight:
+              name: ipg_f1010_re_weight_qd18_left
+              value: -1.80547660384
+          - elements: qf19r.2.p
+            weight:
+              name: ipg_f1010_re_weight_qf19_right
+              value: 0.281735997673
+
+      - knob_name: ipg_f1010_im_corr
+        match_at: ipg
+        component: imag
+        exit: bpm_qd10m.4.p
+        targets:
+          - elements: scrabl.4.p
+            weight:
+              name: ipg_f1010_im_weight_scrab_left
+              value: 2.04314646581
+          - elements: scrabr.8.p
+            weight:
+              name: ipg_f1010_im_weight_scrab_right
+              value: 0.164453495434
+          - elements: qf19l.1.p
+            weight:
+              name: ipg_f1010_im_weight_qf19_left
+              value: -4.18565969326
+          - elements: qd0ar.2.p
+            weight:
+              name: ipg_f1010_im_weight_qd0_right
+              value: 0.00459422862953
+          - elements: qd16l.1.p
+            weight:
+              name: ipg_f1010_im_weight_qd16_left
+              value: 0.507871526706
+          - elements: qf17r.2.p
+            weight:
+              name: ipg_f1010_im_weight_qf17_right
+              value: 0.115381118947
+          - elements: qd18l.1.p
+            weight:
+              name: ipg_f1010_im_weight_qd18_left
+              value: 2.20997354719
+          - elements: qf19r.2.p
+            weight:
+              name: ipg_f1010_im_weight_qf19_right
+              value: -0.245055212596
+
+      - knob_name: ipj_f1010_re_corr
+        match_at: ipj
+        component: real
+        exit: bpm_qd10m.6.p
+        targets:
+          - elements: qf19l.2.p
+            weight:
+              name: ipj_f1010_re_weight_qf19_left
+              value: 1.61126184282
+          - elements: qd0ar.3.p
+            weight:
+              name: ipj_f1010_re_weight_qd0_right
+              value: -0.0223540859601
+          - elements: scrabl.8.p
+            weight:
+              name: ipj_f1010_re_weight_scrab_left
+              value: -0.306727833962
+          - elements: scrabr.12.p
+            weight:
+              name: ipj_f1010_re_weight_scrab_right
+              value: -0.240678219263
+          - elements: qd16l.2.p
+            weight:
+              name: ipj_f1010_re_weight_qd16_left
+              value: 0.41889132
+          - elements: qf17r.3.p
+            weight:
+              name: ipj_f1010_re_weight_qf17_right
+              value: -0.0375411273227
+          - elements: qd18l.2.p
+            weight:
+              name: ipj_f1010_re_weight_qd18_left
+              value: -1.80541482312
+          - elements: qf19r.3.p
+            weight:
+              name: ipj_f1010_re_weight_qf19_right
+              value: 0.281726943049
+
+      - knob_name: ipj_f1010_im_corr
+        match_at: ipj
+        component: imag
+        exit: bpm_qd10m.6.p
+        targets:
+          - elements: scrabl.8.p
+            weight:
+              name: ipj_f1010_im_weight_scrab_left
+              value: 2.04320305025
+          - elements: scrabr.12.p
+            weight:
+              name: ipj_f1010_im_weight_scrab_right
+              value: 0.164457889035
+          - elements: qf19l.2.p
+            weight:
+              name: ipj_f1010_im_weight_qf19_left
+              value: -4.18577223479
+          - elements: qd0ar.3.p
+            weight:
+              name: ipj_f1010_im_weight_qd0_right
+              value: 0.00459429886743
+          - elements: qd16l.2.p
+            weight:
+              name: ipj_f1010_im_weight_qd16_left
+              value: 0.50788697814
+          - elements: qf17r.3.p
+            weight:
+              name: ipj_f1010_im_weight_qf17_right
+              value: 0.115384294135
+          - elements: qd18l.2.p
+            weight:
+              name: ipj_f1010_im_weight_qd18_left
+              value: 2.21003027707
+          - elements: qf19r.3.p
+            weight:
+              name: ipj_f1010_im_weight_qf19_right
+              value: -0.245061470092
+
+    e:
+      - knob_name: ipa_f1010_re_corr
+        match_at: ipa
+        component: real
+        exit: bpm_qd10m.0.e
+        targets:
+          - elements: qf19l.3.e
+            weight:
+              name: ipa_f1010_re_weight_qf19_left
+              value: 1.61139302256
+          - elements: qd0ar.0.e
+            weight:
+              name: ipa_f1010_re_weight_qd0_right
+              value: -0.0223550039544
+          - elements: scrabl.12.e
+            weight:
+              name: ipa_f1010_re_weight_scrab_left
+              value: -0.306774762107
+          - elements: scrabr.0.e
+            weight:
+              name: ipa_f1010_re_weight_scrab_right
+              value: -0.240688996429
+          - elements: qd16l.3.e
+            weight:
+              name: ipa_f1010_re_weight_qd16_left
+              value: 0.418900472703
+          - elements: qf17r.0.e
+            weight:
+              name: ipa_f1010_re_weight_qf17_right
+              value: -0.0375442779971
+          - elements: qd18l.3.e
+            weight:
+              name: ipa_f1010_re_weight_qd18_left
+              value: -1.80552004649
+          - elements: qf19r.0.e
+            weight:
+              name: ipa_f1010_re_weight_qf19_right
+              value: 0.281740012704
+
+      - knob_name: ipa_f1010_im_corr
+        match_at: ipa
+        component: imag
+        exit: bpm_qd10m.0.e
+        targets:
+          - elements: scrabl.12.e
+            weight:
+              name: ipa_f1010_im_weight_scrab_left
+              value: 2.04318051488
+          - elements: scrabr.0.e
+            weight:
+              name: ipa_f1010_im_weight_scrab_right
+              value: 0.164462095047
+          - elements: qf19l.3.e
+            weight:
+              name: ipa_f1010_im_weight_qf19_left
+              value: -4.18575830773
+          - elements: qd0ar.0.e
+            weight:
+              name: ipa_f1010_im_weight_qd0_right
+              value: 0.00459497231348
+          - elements: qd16l.3.e
+            weight:
+              name: ipa_f1010_im_weight_qd16_left
+              value: 0.507864039684
+          - elements: qf17r.0.e
+            weight:
+              name: ipa_f1010_im_weight_qf17_right
+              value: 0.115383331285
+          - elements: qd18l.3.e
+            weight:
+              name: ipa_f1010_im_weight_qd18_left
+              value: 2.21005444092
+          - elements: qf19r.0.e
+            weight:
+              name: ipa_f1010_im_weight_qf19_right
+              value: -0.245065665224
+
+      - knob_name: ipd_f1010_re_corr
+        match_at: ipd
+        component: real
+        exit: bpm_qd10m.6.e
+        targets:
+          - elements: qf19l.2.e
+            weight:
+              name: ipd_f1010_re_weight_qf19_left
+              value: 1.61127203602
+          - elements: qd0ar.3.e
+            weight:
+              name: ipd_f1010_re_weight_qd0_right
+              value: -0.022353962521
+          - elements: scrabl.8.e
+            weight:
+              name: ipd_f1010_re_weight_scrab_left
+              value: -0.306731809815
+          - elements: scrabr.12.e
+            weight:
+              name: ipd_f1010_re_weight_scrab_right
+              value: -0.240677415487
+          - elements: qd16l.2.e
+            weight:
+              name: ipd_f1010_re_weight_qd16_left
+              value: 0.418890912052
+          - elements: qf17r.3.e
+            weight:
+              name: ipd_f1010_re_weight_qf17_right
+              value: -0.037541246121
+          - elements: qd18l.2.e
+            weight:
+              name: ipd_f1010_re_weight_qd18_left
+              value: -1.80542196068
+          - elements: qf19r.3.e
+            weight:
+              name: ipd_f1010_re_weight_qf19_right
+              value: 0.281726169092
+
+      - knob_name: ipd_f1010_im_corr
+        match_at: ipd
+        component: imag
+        exit: bpm_qd10m.6.e
+        targets:
+          - elements: scrabl.8.e
+            weight:
+              name: ipd_f1010_im_weight_scrab_left
+              value: 2.04323095846
+          - elements: scrabr.12.e
+            weight:
+              name: ipd_f1010_im_weight_scrab_right
+              value: 0.164458456663
+          - elements: qf19l.2.e
+            weight:
+              name: ipd_f1010_im_weight_qf19_left
+              value: -4.18581952652
+          - elements: qd0ar.3.e
+            weight:
+              name: ipd_f1010_im_weight_qd0_right
+              value: 0.0045941451487
+          - elements: qd16l.2.e
+            weight:
+              name: ipd_f1010_im_weight_qd16_left
+              value: 0.507899076232
+          - elements: qf17r.3.e
+            weight:
+              name: ipd_f1010_im_weight_qf17_right
+              value: 0.115385785458
+          - elements: qd18l.2.e
+            weight:
+              name: ipd_f1010_im_weight_qd18_left
+              value: 2.2100458184
+          - elements: qf19r.3.e
+            weight:
+              name: ipd_f1010_im_weight_qf19_right
+              value: -0.245062766108
+
+      - knob_name: ipg_f1010_re_corr
+        match_at: ipg
+        component: real
+        exit: bpm_qd10m.4.e
+        targets:
+          - elements: qf19l.1.e
+            weight:
+              name: ipg_f1010_re_weight_qf19_left
+              value: 1.61125900821
+          - elements: qd0ar.2.e
+            weight:
+              name: ipg_f1010_re_weight_qd0_right
+              value: -0.0223541907987
+          - elements: scrabl.4.e
+            weight:
+              name: ipg_f1010_re_weight_scrab_left
+              value: -0.306725831589
+          - elements: scrabr.8.e
+            weight:
+              name: ipg_f1010_re_weight_scrab_right
+              value: -0.240679702304
+          - elements: qd16l.1.e
+            weight:
+              name: ipg_f1010_re_weight_qd16_left
+              value: 0.418892716868
+          - elements: qf17r.2.e
+            weight:
+              name: ipg_f1010_re_weight_qf17_right
+              value: -0.0375417323379
+          - elements: qd18l.1.e
+            weight:
+              name: ipg_f1010_re_weight_qd18_left
+              value: -1.80541468873
+          - elements: qf19r.2.e
+            weight:
+              name: ipg_f1010_re_weight_qf19_right
+              value: 0.281728886023
+
+      - knob_name: ipg_f1010_im_corr
+        match_at: ipg
+        component: imag
+        exit: bpm_qd10m.4.e
+        targets:
+          - elements: scrabl.4.e
+            weight:
+              name: ipg_f1010_im_weight_scrab_left
+              value: 2.04321202563
+          - elements: scrabr.8.e
+            weight:
+              name: ipg_f1010_im_weight_scrab_right
+              value: 0.16445729366
+          - elements: qf19l.1.e
+            weight:
+              name: ipg_f1010_im_weight_qf19_left
+              value: -4.18578372395
+          - elements: qd0ar.2.e
+            weight:
+              name: ipg_f1010_im_weight_qd0_right
+              value: 0.00459416044373
+          - elements: qd16l.1.e
+            weight:
+              name: ipg_f1010_im_weight_qd16_left
+              value: 0.507892918926
+          - elements: qf17r.2.e
+            weight:
+              name: ipg_f1010_im_weight_qf17_right
+              value: 0.115384721667
+          - elements: qd18l.1.e
+            weight:
+              name: ipg_f1010_im_weight_qd18_left
+              value: 2.21002963481
+          - elements: qf19r.2.e
+            weight:
+              name: ipg_f1010_im_weight_qf19_right
+              value: -0.245061008294
+
+      - knob_name: ipj_f1010_re_corr
+        match_at: ipj
+        component: real
+        exit: bpm_qd10m.2.e
+        targets:
+          - elements: qf19l.0.e
+            weight:
+              name: ipj_f1010_re_weight_qf19_left
+              value: 1.61138306565
+          - elements: qd0ar.1.e
+            weight:
+              name: ipj_f1010_re_weight_qd0_right
+              value: -0.0223549055902
+          - elements: scrabl.0.e
+            weight:
+              name: ipj_f1010_re_weight_scrab_left
+              value: -0.306771171933
+          - elements: scrabr.4.e
+            weight:
+              name: ipj_f1010_re_weight_scrab_right
+              value: -0.2406876599
+          - elements: qd16l.0.e
+            weight:
+              name: ipj_f1010_re_weight_qd16_left
+              value: 0.418899505525
+          - elements: qf17r.1.e
+            weight:
+              name: ipj_f1010_re_weight_qf17_right
+              value: -0.0375439427763
+          - elements: qd18l.0.e
+            weight:
+              name: ipj_f1010_re_weight_qd18_left
+              value: -1.80551170527
+          - elements: qf19r.1.e
+            weight:
+              name: ipj_f1010_re_weight_qf19_right
+              value: 0.281738616021
+
+      - knob_name: ipj_f1010_im_corr
+        match_at: ipj
+        component: imag
+        exit: bpm_qd10m.2.e
+        targets:
+          - elements: scrabl.0.e
+            weight:
+              name: ipj_f1010_im_weight_scrab_left
+              value: 2.0431300674
+          - elements: scrabr.4.e
+            weight:
+              name: ipj_f1010_im_weight_scrab_right
+              value: 0.164452406917
+          - elements: qf19l.0.e
+            weight:
+              name: ipj_f1010_im_weight_qf19_left
+              value: -4.1856142273
+          - elements: qd0ar.1.e
+            weight:
+              name: ipj_f1010_im_weight_qd0_right
+              value: 0.00459405771172
+          - elements: qd16l.0.e
+            weight:
+              name: ipj_f1010_im_weight_qd16_left
+              value: 0.507873736627
+          - elements: qf17r.1.e
+            weight:
+              name: ipj_f1010_im_weight_qf17_right
+              value: 0.115381343519
+          - elements: qd18l.0.e
+            weight:
+              name: ipj_f1010_im_weight_qd18_left
+              value: 2.20993794619
+          - elements: qf19r.1.e
+            weight:
+              name: ipj_f1010_im_weight_qf19_right
+              value: -0.24505411671
+
+# Waist shifts. ax and ay request a dimensionless change in IP alpha at fixed minimum beta.
+# Integrated trim [m^-1] = value × command + quadratic_weight × command² (horizontal waist).
+# The two coefficients come from matching at +0.001 and -0.001 in 4D.
+IP_WAIST:
+  switch: on_ip_waist_corr
+  knobs:
+    p:
+      - knob_name: ipa_ax_corr
+        match_at: ipa
+        component: ax
+        entrance: qf1dl.3.p
+        exit: qf1dr.0.p
+        targets:
+          - elements: qf1bl.3.p
+            weight:
+              name: ipa_ax_weight_qf1bl
+              value: -0.0213196992198
+            quadratic_weight: 0.000114961860189661
+          - elements: qf1al.3.p
+            weight:
+              name: ipa_ax_weight_qf1al
+              value: 0.0258527195702
+            quadratic_weight: -0.000731174588638404
+          - elements: qd0bl.3.p
+            weight:
+              name: ipa_ax_weight_qd0bl
+              value: -0.00104190007764
+            quadratic_weight: 0.00181771127413301
+          - elements: qd0al.3.p
+            weight:
+              name: ipa_ax_weight_qd0al
+              value: -0.00337858603936
+            quadratic_weight: -0.00178926106023806
+          - elements: qd0ar.0.p
+            weight:
+              name: ipa_ax_weight_qd0ar
+              value: 0.0029050781903
+            quadratic_weight: -0.00173351426591238
+          - elements: qd0br.0.p
+            weight:
+              name: ipa_ax_weight_qd0br
+              value: 0.00141248635259
+            quadratic_weight: 0.00175662720640724
+          - elements: qf1ar.0.p
+            weight:
+              name: ipa_ax_weight_qf1ar
+              value: -0.0258161454651
+            quadratic_weight: -0.000712623772166666
+          - elements: qf1br.0.p
+            weight:
+              name: ipa_ax_weight_qf1br
+              value: 0.0212887057401
+            quadratic_weight: 0.00010784561007017
+
+      - knob_name: ipa_ay_corr
+        match_at: ipa
+        component: ay
+        entrance: qf1dl.3.p
+        exit: qf1dr.0.p
+        targets:
+          - elements: qf1bl.3.p
+            weight:
+              name: ipa_ay_weight_qf1bl
+              value: 8.46830798782e-05
+          - elements: qf1al.3.p
+            weight:
+              name: ipa_ay_weight_qf1al
+              value: -0.000130917597693
+          - elements: qd0bl.3.p
+            weight:
+              name: ipa_ay_weight_qd0bl
+              value: 0.000262854903638
+          - elements: qd0al.3.p
+            weight:
+              name: ipa_ay_weight_qd0al
+              value: -0.000198311376399
+          - elements: qd0ar.0.p
+            weight:
+              name: ipa_ay_weight_qd0ar
+              value: 0.000197153026073
+          - elements: qd0br.0.p
+            weight:
+              name: ipa_ay_weight_qd0br
+              value: -0.000261916354316
+          - elements: qf1ar.0.p
+            weight:
+              name: ipa_ay_weight_qf1ar
+              value: 0.000130312675102
+          - elements: qf1br.0.p
+            weight:
+              name: ipa_ay_weight_qf1br
+              value: -8.44874311941e-05
+
+      - knob_name: ipd_ax_corr
+        match_at: ipd
+        component: ax
+        entrance: qf1dl.0.p
+        exit: qf1dr.1.p
+        targets:
+          - elements: qf1bl.0.p
+            weight:
+              name: ipd_ax_weight_qf1bl
+              value: -0.0213182927708
+            quadratic_weight: 0.000114944921556818
+          - elements: qf1al.0.p
+            weight:
+              name: ipd_ax_weight_qf1al
+              value: 0.0258510136021
+            quadratic_weight: -0.000731075630585552
+          - elements: qd0bl.0.p
+            weight:
+              name: ipd_ax_weight_qd0bl
+              value: -0.0010418302815
+            quadratic_weight: 0.00181746748925753
+          - elements: qd0al.0.p
+            weight:
+              name: ipd_ax_weight_qd0al
+              value: -0.00337836426207
+            quadratic_weight: -0.00178902079089871
+          - elements: qd0ar.1.p
+            weight:
+              name: ipd_ax_weight_qd0ar
+              value: 0.00290489090773
+            quadratic_weight: -0.00173329062820429
+          - elements: qd0br.1.p
+            weight:
+              name: ipd_ax_weight_qd0br
+              value: 0.00141239686585
+            quadratic_weight: 0.00175639645181927
+          - elements: qf1ar.1.p
+            weight:
+              name: ipd_ax_weight_qf1ar
+              value: -0.0258144913058
+            quadratic_weight: -0.000712500397575958
+          - elements: qf1br.1.p
+            weight:
+              name: ipd_ax_weight_qf1br
+              value: 0.0212873412794
+            quadratic_weight: 0.000107806254473209
+
+      - knob_name: ipd_ay_corr
+        match_at: ipd
+        component: ay
+        entrance: qf1dl.0.p
+        exit: qf1dr.1.p
+        targets:
+          - elements: qf1bl.0.p
+            weight:
+              name: ipd_ay_weight_qf1bl
+              value: 8.46834147459e-05
+          - elements: qf1al.0.p
+            weight:
+              name: ipd_ay_weight_qf1al
+              value: -0.000130918131081
+          - elements: qd0bl.0.p
+            weight:
+              name: ipd_ay_weight_qd0bl
+              value: 0.00026285608779
+          - elements: qd0al.0.p
+            weight:
+              name: ipd_ay_weight_qd0al
+              value: -0.000198312250027
+          - elements: qd0ar.1.p
+            weight:
+              name: ipd_ay_weight_qd0ar
+              value: 0.000197154045748
+          - elements: qd0br.1.p
+            weight:
+              name: ipd_ay_weight_qd0br
+              value: -0.000261917683298
+          - elements: qf1ar.1.p
+            weight:
+              name: ipd_ay_weight_qf1ar
+              value: 0.000130313404774
+          - elements: qf1br.1.p
+            weight:
+              name: ipd_ay_weight_qf1br
+              value: -8.44879168866e-05
+
+      - knob_name: ipg_ax_corr
+        match_at: ipg
+        component: ax
+        entrance: qf1dl.1.p
+        exit: qf1dr.2.p
+        targets:
+          - elements: qf1bl.1.p
+            weight:
+              name: ipg_ax_weight_qf1bl
+              value: -0.0213182520465
+            quadratic_weight: 0.000114943368515133
+          - elements: qf1al.1.p
+            weight:
+              name: ipg_ax_weight_qf1al
+              value: 0.02585096453
+            quadratic_weight: -0.000731072924838752
+          - elements: qd0bl.1.p
+            weight:
+              name: ipg_ax_weight_qd0bl
+              value: -0.00104182898757
+            quadratic_weight: 0.00181747358927255
+          - elements: qd0al.1.p
+            weight:
+              name: ipg_ax_weight_qd0al
+              value: -0.00337835708238
+            quadratic_weight: -0.00178903014937505
+          - elements: qd0ar.2.p
+            weight:
+              name: ipg_ax_weight_qd0ar
+              value: 0.00290488253297
+            quadratic_weight: -0.0017332902106865
+          - elements: qd0br.2.p
+            weight:
+              name: ipg_ax_weight_qd0br
+              value: 0.00141239176346
+            quadratic_weight: 0.00175639384791654
+          - elements: qf1ar.2.p
+            weight:
+              name: ipg_ax_weight_qf1ar
+              value: -0.0258144102341
+            quadratic_weight: -0.000712497667099184
+          - elements: qf1br.2.p
+            weight:
+              name: ipg_ax_weight_qf1br
+              value: 0.0212872746826
+            quadratic_weight: 0.00010780610153294
+
+      - knob_name: ipg_ay_corr
+        match_at: ipg
+        component: ay
+        entrance: qf1dl.1.p
+        exit: qf1dr.2.p
+        targets:
+          - elements: qf1bl.1.p
+            weight:
+              name: ipg_ay_weight_qf1bl
+              value: 8.46838623473e-05
+          - elements: qf1al.1.p
+            weight:
+              name: ipg_ay_weight_qf1al
+              value: -0.00013091879593
+          - elements: qd0bl.1.p
+            weight:
+              name: ipg_ay_weight_qd0bl
+              value: 0.000262857202132
+          - elements: qd0al.1.p
+            weight:
+              name: ipg_ay_weight_qd0al
+              value: -0.000198313046238
+          - elements: qd0ar.2.p
+            weight:
+              name: ipg_ay_weight_qd0ar
+              value: 0.000197155011221
+          - elements: qd0br.2.p
+            weight:
+              name: ipg_ay_weight_qd0br
+              value: -0.000261918907338
+          - elements: qf1ar.2.p
+            weight:
+              name: ipg_ay_weight_qf1ar
+              value: 0.000130313901063
+          - elements: qf1br.2.p
+            weight:
+              name: ipg_ay_weight_qf1br
+              value: -8.44882204857e-05
+
+      - knob_name: ipj_ax_corr
+        match_at: ipj
+        component: ax
+        entrance: qf1dl.2.p
+        exit: qf1dr.3.p
+        targets:
+          - elements: qf1bl.2.p
+            weight:
+              name: ipj_ax_weight_qf1bl
+              value: -0.0213193309883
+            quadratic_weight: 0.000114956071180252
+          - elements: qf1al.2.p
+            weight:
+              name: ipj_ax_weight_qf1al
+              value: 0.0258522729939
+            quadratic_weight: -0.000731148063025779
+          - elements: qd0bl.2.p
+            weight:
+              name: ipj_ax_weight_qd0bl
+              value: -0.00104188201472
+            quadratic_weight: 0.00181765519312078
+          - elements: qd0al.2.p
+            weight:
+              name: ipj_ax_weight_qd0al
+              value: -0.00337852774339
+            quadratic_weight: -0.00178920741857261
+          - elements: qd0ar.3.p
+            weight:
+              name: ipj_ax_weight_qd0ar
+              value: 0.00290502859188
+            quadratic_weight: -0.00173345036094416
+          - elements: qd0br.3.p
+            weight:
+              name: ipj_ax_weight_qd0br
+              value: 0.00141246233228
+            quadratic_weight: 0.00175656067556637
+          - elements: qf1ar.3.p
+            weight:
+              name: ipj_ax_weight_qf1ar
+              value: -0.0258157052745
+            quadratic_weight: -0.000712580784768561
+          - elements: qf1br.3.p
+            weight:
+              name: ipj_ax_weight_qf1br
+              value: 0.0212883427045
+            quadratic_weight: 0.000107827109637322
+
+      - knob_name: ipj_ay_corr
+        match_at: ipj
+        component: ay
+        entrance: qf1dl.2.p
+        exit: qf1dr.3.p
+        targets:
+          - elements: qf1bl.2.p
+            weight:
+              name: ipj_ay_weight_qf1bl
+              value: 8.4683360463e-05
+          - elements: qf1al.2.p
+            weight:
+              name: ipj_ay_weight_qf1al
+              value: -0.000130918027377
+          - elements: qd0bl.2.p
+            weight:
+              name: ipj_ay_weight_qd0bl
+              value: 0.000262855728722
+          - elements: qd0al.2.p
+            weight:
+              name: ipj_ay_weight_qd0al
+              value: -0.000198311976666
+          - elements: qd0ar.3.p
+            weight:
+              name: ipj_ay_weight_qd0ar
+              value: 0.000197153729614
+          - elements: qd0br.3.p
+            weight:
+              name: ipj_ay_weight_qd0br
+              value: -0.00026191726644
+          - elements: qf1ar.3.p
+            weight:
+              name: ipj_ay_weight_qf1ar
+              value: 0.000130313139258
+          - elements: qf1br.3.p
+            weight:
+              name: ipj_ay_weight_qf1br
+              value: -8.44877346768e-05
+
+    e:
+      - knob_name: ipa_ax_corr
+        match_at: ipa
+        component: ax
+        entrance: qf1dl.3.e
+        exit: qf1dr.0.e
+        targets:
+          - elements: qf1bl.3.e
+            weight:
+              name: ipa_ax_weight_qf1bl
+              value: -0.02131823904
+            quadratic_weight: 0.000114948566473422
+          - elements: qf1al.3.e
+            weight:
+              name: ipa_ax_weight_qf1al
+              value: 0.0258509484563
+            quadratic_weight: -0.00073107635290645
+          - elements: qd0bl.3.e
+            weight:
+              name: ipa_ax_weight_qd0bl
+              value: -0.00104182751219
+            quadratic_weight: 0.00181744636402607
+          - elements: qd0al.3.e
+            weight:
+              name: ipa_ax_weight_qd0al
+              value: -0.00337835593834
+            quadratic_weight: -0.00178899556609237
+          - elements: qd0ar.0.e
+            weight:
+              name: ipa_ax_weight_qd0ar
+              value: 0.0029048830835
+            quadratic_weight: -0.00173325673997969
+          - elements: qd0br.0.e
+            weight:
+              name: ipa_ax_weight_qd0br
+              value: 0.00141239329756
+            quadratic_weight: 0.00175637139161102
+          - elements: qf1ar.0.e
+            weight:
+              name: ipa_ax_weight_qf1ar
+              value: -0.0258144234588
+            quadratic_weight: -0.000712519847075342
+          - elements: qf1br.0.e
+            weight:
+              name: ipa_ax_weight_qf1br
+              value: 0.0212872853389
+            quadratic_weight: 0.000107825644246606
+
+      - knob_name: ipa_ay_corr
+        match_at: ipa
+        component: ay
+        entrance: qf1dl.3.e
+        exit: qf1dr.0.e
+        targets:
+          - elements: qf1bl.3.e
+            weight:
+              name: ipa_ay_weight_qf1bl
+              value: 8.46822033866e-05
+          - elements: qf1al.3.e
+            weight:
+              name: ipa_ay_weight_qf1al
+              value: -0.000130916286404
+          - elements: qd0bl.3.e
+            weight:
+              name: ipa_ay_weight_qd0bl
+              value: 0.00026285263111
+          - elements: qd0al.3.e
+            weight:
+              name: ipa_ay_weight_qd0al
+              value: -0.000198309747794
+          - elements: qd0ar.0.e
+            weight:
+              name: ipa_ay_weight_qd0ar
+              value: 0.000197151053996
+          - elements: qd0br.0.e
+            weight:
+              name: ipa_ay_weight_qd0br
+              value: -0.000261913846402
+          - elements: qf1ar.0.e
+            weight:
+              name: ipa_ay_weight_qf1ar
+              value: 0.000130311616833
+          - elements: qf1br.0.e
+            weight:
+              name: ipa_ay_weight_qf1br
+              value: -8.44867753295e-05
+
+      - knob_name: ipd_ax_corr
+        match_at: ipd
+        component: ax
+        entrance: qf1dl.2.e
+        exit: qf1dr.3.e
+        targets:
+          - elements: qf1bl.2.e
+            weight:
+              name: ipd_ax_weight_qf1bl
+              value: -0.021319761423
+            quadratic_weight: 0.000114965239803686
+          - elements: qf1al.2.e
+            weight:
+              name: ipd_ax_weight_qf1al
+              value: 0.0258527949854
+            quadratic_weight: -0.000731182292684274
+          - elements: qd0bl.2.e
+            weight:
+              name: ipd_ax_weight_qd0bl
+              value: -0.0010419029888
+            quadratic_weight: 0.00181771922179773
+          - elements: qd0al.2.e
+            weight:
+              name: ipd_ax_weight_qd0al
+              value: -0.00337859605577
+            quadratic_weight: -0.00178926713092213
+          - elements: qd0ar.3.e
+            weight:
+              name: ipd_ax_weight_qd0ar
+              value: 0.00290508654745
+            quadratic_weight: -0.00173351104408238
+          - elements: qd0br.3.e
+            weight:
+              name: ipd_ax_weight_qd0br
+              value: 0.00141249061617
+            quadratic_weight: 0.0017566274140993
+          - elements: qf1ar.3.e
+            weight:
+              name: ipd_ax_weight_qf1ar
+              value: -0.0258162211148
+            quadratic_weight: -0.000712625656782787
+          - elements: qf1br.3.e
+            weight:
+              name: ipd_ax_weight_qf1br
+              value: 0.0212887681119
+            quadratic_weight: 0.000107844985883121
+
+      - knob_name: ipd_ay_corr
+        match_at: ipd
+        component: ay
+        entrance: qf1dl.2.e
+        exit: qf1dr.3.e
+        targets:
+          - elements: qf1bl.2.e
+            weight:
+              name: ipd_ay_weight_qf1bl
+              value: 8.46824692534e-05
+          - elements: qf1al.2.e
+            weight:
+              name: ipd_ay_weight_qf1al
+              value: -0.0001309166684
+          - elements: qd0bl.2.e
+            weight:
+              name: ipd_ay_weight_qd0bl
+              value: 0.000262853167093
+          - elements: qd0al.2.e
+            weight:
+              name: ipd_ay_weight_qd0al
+              value: -0.000198310118961
+          - elements: qd0ar.3.e
+            weight:
+              name: ipd_ay_weight_qd0ar
+              value: 0.00019715152351
+          - elements: qd0br.3.e
+            weight:
+              name: ipd_ay_weight_qd0br
+              value: -0.000261914426453
+          - elements: qf1ar.3.e
+            weight:
+              name: ipd_ay_weight_qf1ar
+              value: 0.000130311768856
+          - elements: qf1br.3.e
+            weight:
+              name: ipd_ay_weight_qf1br
+              value: -8.44868511314e-05
+
+      - knob_name: ipg_ax_corr
+        match_at: ipg
+        component: ax
+        entrance: qf1dl.1.e
+        exit: qf1dr.2.e
+        targets:
+          - elements: qf1bl.1.e
+            weight:
+              name: ipg_ax_weight_qf1bl
+              value: -0.0213193795205
+            quadratic_weight: 0.000114959803392071
+          - elements: qf1al.1.e
+            weight:
+              name: ipg_ax_weight_qf1al
+              value: 0.0258523318507
+            quadratic_weight: -0.000731154221421173
+          - elements: qd0bl.1.e
+            weight:
+              name: ipg_ax_weight_qd0bl
+              value: -0.00104188426308
+            quadratic_weight: 0.00181765126230652
+          - elements: qd0al.1.e
+            weight:
+              name: ipg_ax_weight_qd0al
+              value: -0.00337853559743
+            quadratic_weight: -0.00178919994488052
+          - elements: qd0ar.2.e
+            weight:
+              name: ipg_ax_weight_qd0ar
+              value: 0.00290503481995
+            quadratic_weight: -0.0017334546115033
+          - elements: qd0br.2.e
+            weight:
+              name: ipg_ax_weight_qd0br
+              value: 0.00141246555456
+            quadratic_weight: 0.00175656454595679
+          - elements: qf1ar.2.e
+            weight:
+              name: ipg_ax_weight_qf1ar
+              value: -0.0258157620003
+            quadratic_weight: -0.000712574441213458
+          - elements: qf1br.2.e
+            weight:
+              name: ipg_ax_weight_qf1br
+              value: 0.0212883894873
+            quadratic_weight: 0.000107820243213863
+
+      - knob_name: ipg_ay_corr
+        match_at: ipg
+        component: ay
+        entrance: qf1dl.1.e
+        exit: qf1dr.2.e
+        targets:
+          - elements: qf1bl.1.e
+            weight:
+              name: ipg_ay_weight_qf1bl
+              value: 8.46826062081e-05
+          - elements: qf1al.1.e
+            weight:
+              name: ipg_ay_weight_qf1al
+              value: -0.000130916878478
+          - elements: qd0bl.1.e
+            weight:
+              name: ipg_ay_weight_qd0bl
+              value: 0.000262853574654
+          - elements: qd0al.1.e
+            weight:
+              name: ipg_ay_weight_qd0al
+              value: -0.000198310417519
+          - elements: qd0ar.2.e
+            weight:
+              name: ipg_ay_weight_qd0ar
+              value: 0.000197151870998
+          - elements: qd0br.2.e
+            weight:
+              name: ipg_ay_weight_qd0br
+              value: -0.000261914876385
+          - elements: qf1ar.2.e
+            weight:
+              name: ipg_ay_weight_qf1ar
+              value: 0.000130312003358
+          - elements: qf1br.2.e
+            weight:
+              name: ipg_ay_weight_qf1br
+              value: -8.44870055438e-05
+
+      - knob_name: ipj_ax_corr
+        match_at: ipj
+        component: ax
+        entrance: qf1dl.0.e
+        exit: qf1dr.1.e
+        targets:
+          - elements: qf1bl.0.e
+            weight:
+              name: ipj_ax_weight_qf1bl
+              value: -0.0213182498097
+            quadratic_weight: 0.000114946962899445
+          - elements: qf1al.0.e
+            weight:
+              name: ipj_ax_weight_qf1al
+              value: 0.02585096183
+            quadratic_weight: -0.00073107527806738
+          - elements: qd0bl.0.e
+            weight:
+              name: ipj_ax_weight_qd0bl
+              value: -0.00104182874276
+            quadratic_weight: 0.001817455038806
+          - elements: qd0al.0.e
+            weight:
+              name: ipj_ax_weight_qd0al
+              value: -0.00337835690981
+            quadratic_weight: -0.00178900674740267
+          - elements: qd0ar.1.e
+            weight:
+              name: ipj_ax_weight_qd0ar
+              value: 0.00290488171003
+            quadratic_weight: -0.0017332581992724
+          - elements: qd0br.1.e
+            weight:
+              name: ipj_ax_weight_qd0br
+              value: 0.00141239157912
+            quadratic_weight: 0.00175636952577097
+          - elements: qf1ar.1.e
+            weight:
+              name: ipj_ax_weight_qf1ar
+              value: -0.0258144044685
+            quadratic_weight: -0.000712504573980325
+          - elements: qf1br.1.e
+            weight:
+              name: ipj_ax_weight_qf1br
+              value: 0.0212872699391
+            quadratic_weight: 0.000107813822809155
+
+      - knob_name: ipj_ay_corr
+        match_at: ipj
+        component: ay
+        entrance: qf1dl.0.e
+        exit: qf1dr.1.e
+        targets:
+          - elements: qf1bl.0.e
+            weight:
+              name: ipj_ay_weight_qf1bl
+              value: 8.46828757907e-05
+          - elements: qf1al.0.e
+            weight:
+              name: ipj_ay_weight_qf1al
+              value: -0.000130917292918
+          - elements: qd0bl.0.e
+            weight:
+              name: ipj_ay_weight_qd0bl
+              value: 0.000262854380757
+          - elements: qd0al.0.e
+            weight:
+              name: ipj_ay_weight_qd0al
+              value: -0.000198311003132
+          - elements: qd0ar.1.e
+            weight:
+              name: ipj_ay_weight_qd0ar
+              value: 0.000197152568888
+          - elements: qd0br.1.e
+            weight:
+              name: ipj_ay_weight_qd0br
+              value: -0.000261915776185
+          - elements: qf1ar.1.e
+            weight:
+              name: ipj_ay_weight_qf1ar
+              value: 0.000130312446033
+          - elements: qf1br.1.e
+            weight:
+              name: ipj_ay_weight_qf1br
+              value: -8.44872923075e-05

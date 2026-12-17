@@ -26,7 +26,6 @@ OUTPUT_DIR = HERE / 'response_api_class'
 # Full-ramp amplitude per error family. Set a family to zero to leave it off.
 ERROR_STRENGTHS = {
     'on_error_alignment': 1.,
-    'on_error_girder': 1.,
     'on_error_field': 1.,
     'on_error_bpm': 1.,
     # 'on_error_survey': 1.,  # Enable for a prepared line with a tunnel survey.
@@ -50,6 +49,8 @@ optimizer_settings = dict(
 # The reference and correction both use 4D optics with radiation off.
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 line = xt.load(INPUT)
+if 'on_error_girder' in line.vars:  # The original optics recipe has a separate support error.
+    ERROR_STRENGTHS['on_error_girder'] = 1.
 line.configure_radiation(model=None)
 reference_twiss = prepare_reference(
     line, delta_chrom=optimizer_settings['second_order_chrom'].delta_chrom,
@@ -72,6 +73,7 @@ success = correction.run(
 # Save the accepted machine, including a partial result after failure
 full_correction = success and abs(correction.error_fraction - 1.) < 1e-12
 output = OUTPUT_DIR / ('machine.json' if full_correction else 'partial.json')
+line.metadata['error_ramp_fraction'] = correction.error_fraction
 line.to_json(output, indent=None)
 correction.log(f'Saved {output}')
 correction.log('Finished')

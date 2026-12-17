@@ -80,37 +80,6 @@ def test_displacements_use_one_aperture_beam_conversion(
     assert line['q'].knl[1] == strength
 
 
-@pytest.mark.parametrize('exclude', [False, True])
-def test_model_recipe_selects_catalogue_hardware_families_including_positive_qd(exclude):
-    path = Path(__file__).resolve().parents[1] / (
-        'model_definitions/LCC_107.0.3/z/errors/fccee_z_errors.yaml')
-    recipe = read_yaml(path)
-    assert 'ALIGNMENT_UNITS' not in recipe
-    keys = ('FIELD_ERROR_DEFAULTS', 'TRUNCATION', 'MAGNETIC_CENTRE_ERRORS')
-    definitions = {key: recipe[key] for key in keys}
-    line = xt.Line(elements={name: xt.Multipole(knl=[0., strength]) for name, strength in
-        [('qf', .2), ('qd', -.2), ('qd_positive', .1), ('ir', .1)]})
-    mapping = {family: [dict(category=category, region='DS1R', circuit='c', elements=[name])]
-               for name, family, category in [('qf', 'QF2A', 'arc_quadrupole'),
-                 ('qd', 'QD1A', 'arc_quadrupole'), ('qd_positive', 'QD2M', 'arc_quadrupole'),
-                 ('ir', 'QF1', 'ip_to_fd_quadrupole')]}
-    if exclude:
-        definitions['EXCLUDED_ELEMENTS'] = ['qd']
-    bores = bore_map(2, 'clockwise')
-    bores['magnets'] = {name: dict(region='DS1R', aperture=2) for name in mapping_names(mapping)}
-    sampled = errors.sample_errors(line, definitions, mapping, magnet_bore_mapping=bores)
-    assert set(sampled['magnets']) == ({'qf', 'qd_positive'} if exclude else {'qf', 'qd', 'qd_positive'})
-    for name, record in sampled['magnets'].items():
-        qf = name == 'qf'
-        centre = record['magnetic_centre']
-        assert centre['shift_x']['systematic'] == (-56e-6 if qf else -35e-6)
-        assert centre['shift_y']['systematic'] == 0.
-        for axis, sigma in [('shift_x', 62e-6 if qf else 61e-6), ('shift_y', 23e-6)]:
-            terms = centre[axis]['contributions']
-            assert len(terms) == 1
-            assert terms[0]['random_sigma'] == sigma
-
-
 def mapping_names(mapping):
     return [name for rows in mapping.values() for row in rows for name in row['elements']]
 
@@ -194,7 +163,7 @@ def test_installed_centre_gives_the_equivalent_dipole_kick(strength):
 
 
 def test_systematic_element_overrides_and_vertical_magnetic_centre(model_input, magnets_by_family):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     definitions['ELEMENT_ERROR_OVERRIDES'] = {
         'qf2a.0': {'misalignment': {'shift_y': {'systematic': 30e-6}},
@@ -212,7 +181,7 @@ def test_systematic_element_overrides_and_vertical_magnetic_centre(model_input, 
 @pytest.mark.parametrize('axis', ['shift_x', 'shift_y'])
 def test_partial_magnetic_centre_matches_an_explicit_zero_coordinate(
         model_input, magnets_by_family, axis):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     definitions['MAGNETIC_CENTRE_ERRORS']['arc_quadrupole'] = {
         axis: dict(systematic=7e-6, random_sigma=11e-6)}
@@ -240,7 +209,7 @@ def test_partial_magnetic_centre_matches_an_explicit_zero_coordinate(
 
 
 def test_magnetic_centre_override_can_set_an_omitted_coordinate(model_input, magnets_by_family):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     definitions['MAGNETIC_CENTRE_ERRORS']['arc_quadrupole'] = {
         'shift_x': dict(systematic=33e-6, random_sigma=61e-6)}

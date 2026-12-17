@@ -1,21 +1,13 @@
-# FCC-ee LCC_107.0.3 Z error definitions
+# LCC_108.4.0 T errors, either beam. Magnet selection uses the native 108 lattice and circuits.
+# Arc QF/QD and SF/SD: “Predicted manufacturing field error” tables at 10 mm.
+# Other sources include the inherited Z error recipe and the 6 November tuning table (slides 2–3, 22–23).
+# https://indico.cern.ch/event/1748094/contributions/7347488/attachments/3376666/6062233/LCC_tuning06112026.pdf
 
-# Selection and sampling
-# ----------------------
-# Select magnets by category (magnet_categories), family (families), circuit (circuits) or name (elements).
-# A magnet matching any selector is included once per entry. family_pattern filters by catalogue family.
-# For an element-name pattern, fill elements with errors.select_field_elements() in Python.
-# systematic is a signed offset. random_sigma is the width of a zero-mean Gaussian before truncation.
-# An axis with only random_sigma has zero systematic offset. Each error family starts switched off.
-# IP = collision point, FD = final doublet, CS = crab sextupole, DS = dispersion suppressor.
-# Arc categories include the dispersion suppressor through its last dipole.
-
-TRUNCATION: 2.5  # Redraw random values outside ±2.5 input sigmas.
-
+TRUNCATION: 2.5  # Gaussian cut in input sigmas.
 
 # Magnetic field errors
 # ---------------------
-# Set line['on_error_field'] = 1. to activate multipoles, magnetic-centre shifts and induced coil fields.
+# Set line['on_error_field'] = 1. to activate static multipoles and trim-coil fields.
 # Each field-error group or harmonic can override the defaults below.
 FIELD_ERROR_DEFAULTS:
   reference_radius: 0.01  # Radius in metres where the bN and aN field coefficients are quoted.
@@ -33,8 +25,8 @@ FIELD_ERROR_DEFAULTS:
 # For Xsuite strengths (kN or kNs), use native units. For example, absolute k2 is in m⁻³ before length integration.
 # Groups that select the same magnet add their contributions. Each physical magnet gets its own random draw per contribution.
 FIELD_ERRORS:
-  # Arc quadrupoles. QF and QD have different b2 widths. Keep b2 first to reproduce the seeded draws.
-  # The November table omits systematic b2 in arc dipoles and quadrupoles. Its inclusion in the lattice is unconfirmed.
+  # Quadrupole manufacturing table, tt rows. b1/a1 give the dipole fields at the nominal centre.
+  # systematic is the mean (default 0). random_sigma is the one-sigma spread between magnets.
   - name: arc_quadrupole_qf
     magnet_categories:
       - arc_quadrupole
@@ -42,7 +34,9 @@ FIELD_ERRORS:
     reference_frame: aperture_2_clockwise
     units: '1e-4'
     harmonics:
-      b2: {systematic: 0, random_sigma: 23.3}
+      b1: {systematic: -75, random_sigma: 59}
+      b2: {systematic: -0.7, random_sigma: 12.8}  # Relative gradient error (ΔG).
+      b3: {systematic: -4.28, random_sigma: 4}
   - name: arc_quadrupole_qd
     magnet_categories:
       - arc_quadrupole
@@ -50,34 +44,45 @@ FIELD_ERRORS:
     reference_frame: aperture_2_clockwise
     units: '1e-4'
     harmonics:
-      b2: {systematic: 0, random_sigma: 19.6}
-  # These additional harmonics apply to both QF and QD.
+      b1: {systematic: -79, random_sigma: 59}
+      b2: {systematic: -0.9, random_sigma: 14}  # Relative gradient error (ΔG).
+      b3: {systematic: -4.48, random_sigma: 4}
+
+  # Both quadrupole families. The slide gives ±1σ through n=3 and ±3σ above it.
   - name: arc_quadrupole
     magnet_categories:
       - arc_quadrupole
+    family_pattern: '^Q[FD].*$'
     reference_frame: aperture_2_clockwise
     units: '1e-4'
     harmonics:
-      a2: {systematic: 0, random_sigma: 12}
-      b3: {systematic: -2, random_sigma: 4}  # With magnet-end compensation.
-      b4: {systematic: -0.1, random_sigma: 1}
-      a4: {systematic: 0.1, random_sigma: 0.5}
+      a1: {random_sigma: 23}
+      a2: {random_sigma: 12}
+      a3: {random_sigma: 2}
+      b4: {random_sigma: 1}
+      a4: {random_sigma: 1}
+      b5: {random_sigma: 0.1666666667}  # 0.5 / 3
+      a5: {random_sigma: 0.1666666667}
 
-  # Static sextupole manufacturing errors. Coil-induced b1/a4 are defined below.
-  - name: arc_sext_sf
+  # The sextupole manufacturing slide gives one table for SF and SD. All means are zero.
+  - name: arc_sextupole
     magnet_categories:
       - arc_sextupole
-    family_pattern: '^SF.*$'
+    family_pattern: '^S[FD].*$'
     units: '1e-4'
     harmonics:
-      b3: {systematic: 0, random_sigma: 2}
-  - name: arc_sext_sd
-    magnet_categories:
-      - arc_sextupole
-    family_pattern: '^SD.*$'
-    units: '1e-4'
-    harmonics:
-      b3: {systematic: 0, random_sigma: 2}
+      b1: {random_sigma: 41.5}
+      a1: {random_sigma: 41.4}
+      b2: {random_sigma: 20.3}
+      a2: {random_sigma: 20.1}
+      b3: {random_sigma: 8.86}
+      a3: {random_sigma: 3.18}
+      b4: {random_sigma: 1.6666666667}  # 5 / 3
+      a4: {random_sigma: 1.6666666667}
+      b5: {random_sigma: 0.3333333333}  # 1 / 3
+      a5: {random_sigma: 0.3333333333}
+
+  # For n > 5 both slides quote ±0.4 units at 3σ without specifying the last order.
 
   # The November dipole prescription omits a3.
   - name: arc_dipoles
@@ -135,71 +140,41 @@ FIELD_ERRORS:
     harmonics:
       main: {systematic: 0, random_sigma: 2.0}
 
-# Magnetic-centre shifts
-# These displacements add to the quadrupole placement [m].
-# shift_x follows the b1 sign and shift_y follows the a1 sign.
-MAGNETIC_CENTRE_ERRORS:
-  - name: arc_quadrupole_qf
-    magnet_categories:
-      - arc_quadrupole
-    family_pattern: '^QF.*$'
-    reference_frame: aperture_2_clockwise
-    axes:
-      shift_x: {systematic: -56.0e-6, random_sigma: 62.0e-6}
-      shift_y: {systematic: 0, random_sigma: 23.0e-6}
-  - name: arc_quadrupole_qd
-    magnet_categories:
-      - arc_quadrupole
-    family_pattern: '^QD.*$'
-    reference_frame: aperture_2_clockwise
-    axes:
-      shift_x: {systematic: -35.0e-6, random_sigma: 61.0e-6}
-      shift_y: {systematic: 0, random_sigma: 23.0e-6}
-
 # Skew trim-coil fields
-# The skew-quadrupole coil in a sextupole also produces a normal dipole (b1) and a skew octupole (a4).
-# In a study, vary dk1sl_coupling_<element>. The induced fields use on_error_field and on_error_field_systematic.
-# To use a new calibration, edit the relevant fit and limits below, then prepare the line from the original lattice.
-# Sources: November presentation (slides 22–23) and Skew Quad Perturbations (29 June 2026, Z-V2 b1 curves).
+# Sukara, Skew Quad Perturbations (29 June 2026), Fig. 2, tt row. The November tuning slides give the a4 formula (slide 22).
 SKEW_TRIM_COIL_INDUCED_ERRORS:
-  magnet_categories:  # Apply the SF and SD fits within these categories.
+  magnet_categories:
     - arc_sextupole
+  skew_gradient_per_ampere: 0.0430  # Skew gradient [T/m] per ampere, assumed common to SF and SD.
+  response_current_limit_A: 12.0  # Maximum absolute current used by the fits [A].
+  reference_radius: 0.01  # Harmonics are in units of 1e-4 of the sextupole field at 10 mm.
 
-  skew_gradient_per_ampere: 0.0430  # 1 A produces 0.0430 T/m of skew-quadrupole gradient. A 0.0860 T/m trim needs 2 A.
-  response_current_limit_A: 3.10  # I_fit follows the trim current up to ±3.10 A. The corrector can go further.
-  reference_radius: 0.01  # Radius [m] at which the calibration quotes b1 and a4 (here 10 mm).
-
-  # In a powered sextupole, the relative b1 depends only on coil current. Its keys are powers of u = I_fit / response_current_limit_A.
-  # The relative a4 also depends on the sextupole strength G = |B''|/2 [T/m²]. Its fit is slope × I_fit / G + offset.
-  # Clip each fit to its limits [min, max]. At reference_radius, added field = clipped value × 10⁻⁴ × main sextupole field.
+  # b1: coefficients multiply powers of u = clipped current / current limit, at the stated reference gradient.
+  # a4 = slope × clipped current / G + offset, using the actual sextupole G = |B''|/2 [T/m²].
   families:
     SF:
       family_pattern: '^SF.*$'
-      harmonics:  # Include b1, a4 or both for this family.
-        b1:
-          coefficients: {2: -5.98, 4: -3.12}  # SF fit: b1 = -5.98 u² - 3.12 u⁴ before applying limits.
-          limits: [-9.05, 0.0]
+      harmonics:
+        b1:  # Blue curve at G = 417.9 T/m².
+          coefficients: {2: 9.40}
+          limits: [0, 9.5]
         a4:
-          coefficients: {slope: -3460.0, offset: -0.0225}  # At zero coil current a powered sextupole retains the offset.
-          limits: [-458.398, 458.353]
+          coefficients: {slope: -3460.0, offset: -0.0225}
+          limits: [-98, 95]
     SD:
       family_pattern: '^SD.*$'
       harmonics:
-        b1:
-          coefficients: {2: -6.73, 4: -78.01, 6: 40.40}
-          limits: [-44.32, 0.0]
+        b1:  # Orange curve at G = 370.8 T/m².
+          coefficients: {2: 4.94}
+          limits: [0, 5.0]
         a4:
           coefficients: {slope: -3460.0, offset: -0.0225}
-          limits: [-818.801, 818.756]
-
+          limits: [-111, 111]
 
 # Mechanical alignment
-# --------------------
-# on_error_alignment scales individual magnet placement. on_error_girder scales the shared support motion.
-# Shifts are in metres and roll (rot_s_rad) is in radians. SURVEY_SEED in the constructor selects the tunnel survey.
+# on_error_alignment controls placement. Shifts are in metres and rolls in radians.
 MAGNET_MISALIGNMENT_ERRORS:
-  # Arc magnets. Each displacement is relative to the support.
-  - name: arc_dipole  # Optional label shown in results, helps logging.
+  - name: arc_dipole
     magnet_categories:
       - arc_dipole
     axes:
@@ -207,24 +182,29 @@ MAGNET_MISALIGNMENT_ERRORS:
       shift_y: {random_sigma: 1000.0e-6}
       shift_s: {random_sigma: 500.0e-6}
       rot_s_rad: {random_sigma: 1000.0e-6}
+  # SSS alignment note, December 2026. The quadrupole sets the assembly position in the tunnel.
+  # Keep the existing 500 µm longitudinal and 150 µrad roll budgets pending confirmation.
   - name: arc_quadrupole
     magnet_categories:
       - arc_quadrupole
     axes:
-      shift_x: {random_sigma: 50.0e-6}
-      shift_y: {random_sigma: 50.0e-6}
-      shift_s: {random_sigma: 100.0e-6}
-      rot_s_rad: {random_sigma: 50.0e-6}
+      shift_x: {random_sigma: 150.0e-6}
+      shift_y: {random_sigma: 150.0e-6}
+      shift_s: {random_sigma: 500.0e-6}
+      rot_s_rad: {random_sigma: 150.0e-6}
+
+  # Each sextupole follows its quadrupole plus one relative error per axis, √(100² + 100²) µm or µrad.
   - name: arc_sextupole
     magnet_categories:
       - arc_sextupole
+    relative_to: arc_quadrupole
     axes:
-      shift_x: {random_sigma: 50.0e-6}
-      shift_y: {random_sigma: 50.0e-6}
-      shift_s: {random_sigma: 100.0e-6}
-      rot_s_rad: {random_sigma: 50.0e-6}
+      shift_x: {random_sigma: 141.4213562373e-6}
+      shift_y: {random_sigma: 141.4213562373e-6}
+      shift_s: {random_sigma: 141.4213562373e-6}
+      rot_s_rad: {random_sigma: 141.4213562373e-6}
 
-  # Same inherited arc-octupole source as in FIELD_ERRORS.
+  # Arc octupoles retain the original fccee_xsuite_tuning arc_other tolerance.
   - name: arc_octupole
     magnet_categories:
       - arc_octupole
@@ -321,18 +301,8 @@ MAGNET_MISALIGNMENT_ERRORS:
       shift_s: {random_sigma: 100.0e-6}
       rot_s_rad: {random_sigma: 100.0e-6}
 
-# One displacement and roll per support. A nearby arc sextupole shares its quadrupole's girder.
-GIRDER_MISALIGNMENT_ERRORS:
-  shift_x: {random_sigma: 150.0e-6}
-  shift_y: {random_sigma: 150.0e-6}
-  shift_s: {random_sigma: 500.0e-6}
-  rot_s_rad: {random_sigma: 150.0e-6}
-
-
-# BPM readout
-# -----------
-# on_error_bpm scales residual offsets after beam-based alignment. Categories select the parent quadrupoles.
-# shift_x and shift_y are relative to the quadrupole centre [m]. BPM roll adds to the girder roll [rad].
+# on_error_bpm enables the residual BPM offsets after beam-based alignment.
+# In the arc and DS, offsets [m] and roll [rad] are relative to the quadrupole.
 BPM_READOUT_ERRORS:
   - name: arc_and_ds_bpms
     magnet_categories:
@@ -351,15 +321,3 @@ BPM_READOUT_ERRORS:
       shift_x: {random_sigma: 20.0e-6}
       shift_y: {random_sigma: 20.0e-6}
       rot_s_rad: {random_sigma: 500.0e-6}
-
-
-# Individual element exceptions
-# -----------------------------
-# Replace specific settings for a named element, grouped by source (e.g. misalignment or field).
-ELEMENT_ERROR_OVERRIDES: {}
-
-# Skip these element names in this recipe, including its trim-coil fields.
-EXCLUDED_ELEMENTS: []
-
-# November Z error table: https://indico.cern.ch/event/1748094/contributions/7347488/attachments/3376666/6062233/LCC_tuning06112026.pdf
-# July simulation conventions: https://indico.cern.ch/event/1704042/contributions/7166876/attachments/3307462/5918024/LCC_tuning02072026.pdf

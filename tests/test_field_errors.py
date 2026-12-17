@@ -652,9 +652,7 @@ def test_live_and_initial_main_errors_keep_separate_references():
 
 @pytest.mark.parametrize('main_order', [2, 3])
 @pytest.mark.parametrize('skew', [False, True])
-@pytest.mark.parametrize('ramp_name', ['on_nonlinear', 'model_ramp'])
-def test_mixed_live_errors_follow_nonlinear_switch_once(main_order, skew, tmp_path, ramp_name):
-    import knobs
+def test_mixed_live_and_absolute_errors_follow_the_family_switch(main_order, skew, tmp_path):
     line = xt.Line(elements={'m': xt.Multipole(
         knl=[0.] * (main_order + 1), main_order=main_order, main_is_skew=skew)})
     line['base_strength'] = .3
@@ -668,18 +666,17 @@ def test_mixed_live_errors_follow_nonlinear_switch_once(main_order, skew, tmp_pa
                           integrated=True, systematic=.02))
     samples = errors.sample_field_errors(line, rules)
     install_and_enable_fields(line, samples)
-    knobs.install_nonlinear_switch(line, dict(knobs=[dict(knob_name=ramp_name)]))
-    path = tmp_path / 'nonlinear_mixed_errors.json'
+    path = tmp_path / 'mixed_errors.json'
     line.to_json(path)
     line = xt.load(path, with_progress=False)
     for strength in (.3, .6, 0.):
         line['base_strength'] = strength
-        for ramp in (0., .25, .5, 1.):
-            line[ramp_name] = ramp
+        for fraction in (0., .25, .5, 1.):
+            line['on_error_field'] = fraction
             table = line.get_table(attr=True)
-            assert table[f'k0{suffix}l', 'm'] == pytest.approx(.1 * strength * ramp + .02)
-            assert table[f'k{main_order}{suffix}l', 'm'] == pytest.approx((1.1 * strength + .02) * ramp)
-            assert table[f'k4{suffix}l', 'm'] == pytest.approx((.1 * strength + .02) * ramp)
+            assert table[f'k0{suffix}l', 'm'] == pytest.approx(fraction * (.1 * strength + .02))
+            assert table[f'k{main_order}{suffix}l', 'm'] == pytest.approx(strength + fraction * (.1 * strength + .02))
+            assert table[f'k4{suffix}l', 'm'] == pytest.approx(fraction * (.1 * strength + .02))
     line['on_error_field'] = 0.
     assert line.get_table(attr=True)[f'k0{suffix}l', 'm'] == 0.
 
@@ -817,9 +814,8 @@ def test_absolute_main_error_does_not_scale_existing_relative_fields(api, skew, 
 @pytest.mark.parametrize('skew', [False, True])
 @pytest.mark.parametrize('main_order', [0, 1, 2, 3])
 @pytest.mark.parametrize('new_reference', [None, 'live', 'initial'])
-def test_existing_relative_expressions_keep_their_reference_and_ramp_once(
+def test_existing_relative_expressions_keep_their_reference(
         api, skew, main_order, new_reference, tmp_path):
-    import knobs
     line = xt.Line(elements={'m': xt.Multipole(
         knl=[0.] * (main_order + 1), main_order=main_order, main_is_skew=skew),
         'd': xt.Drift(length=1.)})
@@ -852,7 +848,6 @@ def test_existing_relative_expressions_keep_their_reference_and_ramp_once(
     samples = sample_rules(line, rules, api)
     absolute_random = samples['magnets']['m']['field_errors'][harmonic][0]['random']
     errors.install_magnet_field_errors(line, samples)
-    knobs.install_nonlinear_switch(line)
     path = tmp_path / 'native_relative_prepared.json'
     line.to_json(path)
     line = xt.load(path, with_progress=False)
@@ -862,31 +857,27 @@ def test_existing_relative_expressions_keep_their_reference_and_ramp_once(
     for excitation, ratio in ((.3, .1), (0., -1.), (-.6, -1.)):
         line['excitation'] = excitation
         line['native_ratio'] = ratio
-        for ramp in (0., .5, 1.):
-            line['on_nonlinear'] = ramp
-            for field, systematic, random, absolute_part, relative_part in states:
-                line['on_error_field'] = field
-                line['on_error_field_systematic'] = systematic
-                line['on_error_field_random'] = random
-                line['absolute_part'] = absolute_part
-                if new_reference:
-                    line['relative_part'] = relative_part
-                table = line.get_table(attr=True)
-                for array_name, factors in relative_factors.items():
-                    suffix = 's' if array_name == 'ksl' else ''
-                    is_main_array = (array_name == 'ksl') == skew
-                    for order, factor in factors.items():
-                        raw = (excitation if is_main_array else .04) if order == main_order else 0.
-                        expected = raw * (ramp if order >= 2 else 1.)
-                        # Native quality follows excitation; nonlinear main/target fields ramp once.
-                        expected += excitation * ratio * factor * (ramp if main_order >= 2 or order >= 2 else 1.)
-                        if is_main_array and order == main_order:
-                            added = absolute_part * (.02 * systematic + absolute_random * random)
-                            if new_reference:
-                                reference = excitation if new_reference == 'live' else .3
-                                added += relative_part * .05 * reference * systematic
-                            expected += field * added * (ramp if order >= 2 else 1.)
-                        assert table[f'k{order}{suffix}l', 'm'] == pytest.approx(expected, abs=1e-15)
+        for field, systematic, random, absolute_part, relative_part in states:
+            line['on_error_field'] = field
+            line['on_error_field_systematic'] = systematic
+            line['on_error_field_random'] = random
+            line['absolute_part'] = absolute_part
+            if new_reference:
+                line['relative_part'] = relative_part
+            table = line.get_table(attr=True)
+            for array_name, factors in relative_factors.items():
+                suffix = 's' if array_name == 'ksl' else ''
+                is_main_array = (array_name == 'ksl') == skew
+                for order, factor in factors.items():
+                    raw = (excitation if is_main_array else .04) if order == main_order else 0.
+                    expected = raw + excitation * ratio * factor
+                    if is_main_array and order == main_order:
+                        added = absolute_part * (.02 * systematic + absolute_random * random)
+                        if new_reference:
+                            reference = excitation if new_reference == 'live' else .3
+                            added += relative_part * .05 * reference * systematic
+                        expected += field * added
+                    assert table[f'k{order}{suffix}l', 'm'] == pytest.approx(expected, abs=1e-15)
 
 
 @pytest.mark.parametrize('skew', [False, True])
@@ -933,7 +924,6 @@ def test_existing_relative_fields_preserve_the_inputs_native_reference(
 @pytest.mark.parametrize('main_order', [1, 2])
 @pytest.mark.parametrize('skew', [False, True])
 def test_existing_relative_fields_preserve_nominal_tracking(main_order, skew, tmp_path):
-    import knobs
     line = xt.Line(elements={'m': xt.Multipole(
         knl=[0.] * (main_order + 1), main_order=main_order, main_is_skew=skew),
         'd': xt.Drift(length=.4)})
@@ -954,12 +944,9 @@ def test_existing_relative_fields_preserve_nominal_tracking(main_order, skew, tm
                                                      error_category='absolute', integrated=True, systematic=.02)])
     install_and_enable_fields(line, samples)
     line['on_error_field'] = 0.
-    knobs.install_nonlinear_switch(baseline)
-    knobs.install_nonlinear_switch(line)
-    for ramp in (0., .5, 1.):
+    for excitation in (0., .2, .4):
         for model in (baseline, line):
-            model['on_nonlinear'] = ramp
-            model['excitation'] = .4
+            model['excitation'] = excitation
             model['quality'] = .2
         first = baseline.build_particles(x=[1e-3, -2e-3, 3e-3], y=[-1e-3, 1e-3, 2e-3])
         second = first.copy()
@@ -1190,9 +1177,10 @@ def test_corrector_alignment_respects_only_requested_element_exclusions(name, ex
     line['on_error_alignment'] = 1.
     factor = 0. if excluded else 1.
     assert line[name].shift_x == pytest.approx(factor * .0001)
-    assert line[name].rot_s_rad == pytest.approx(factor * .0002)
+    assert line[name].rot_s_rad_no_frame == pytest.approx(factor * .0002)
+    assert line[name].rot_s_rad == 0.
     line['on_error_alignment'] = 0.
-    assert line[name].shift_x == line[name].rot_s_rad == 0.
+    assert line[name].shift_x == line[name].rot_s_rad_no_frame == 0.
 
 
 def test_zero_length_quadrupole_accepts_an_absolute_integrated_error(tmp_path):
@@ -1257,7 +1245,7 @@ def test_zero_length_sampling_matches_the_same_magnets_with_a_drift(source, mapp
                 model[f'on_error_{kind}_random'] = random
         first, second = [model.get_table(attr=True) for model in models]
         for name, strength in [('q1', .3), ('q2', -.2)]:
-            for column in ('k1l', 'k2sl', 'shift_x', 'rot_s_rad'):
+            for column in ('k1l', 'k2sl', 'shift_x', 'rot_s_rad_no_frame'):
                 assert first[column, name] == pytest.approx(second[column, name])
             record = samples[0]['magnets'][name]
             if record['field_errors']:

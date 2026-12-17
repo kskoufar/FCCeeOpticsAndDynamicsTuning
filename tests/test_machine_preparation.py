@@ -14,10 +14,10 @@ from lattice_io import machine_parameters_input_path, read_yaml
 from constructor_cells import run_beam_cells, run_cells, settings_namespace
 
 
-MODEL = 'LCC_107.0.3'
+MODEL = 'LCC_108.4.0'
 
 BEAM_BEAM = dict(
-    num_IPs=4,
+    ips=['ipa', 'ipd', 'ipg', 'ipj'],
     half_xing_angle=15e-3,
     xing_plane=0,
     num_slices=251,
@@ -74,7 +74,7 @@ class GeneratorTwiss:
 
 @pytest.mark.parametrize('collisions', [True, False])
 def test_beam_generator_energy_emittance_and_power_conventions(temp_context_default_func, collisions):
-    line = xt.Line(elements={'rf': xt.Cavity(voltage=150e6, frequency=400.7e6)})
+    line = xt.Line(elements={'rf': xt.Cavity(voltage=150e6, frequency=600e6)})
     line.particle_ref = xp.Particles(energy0=45.6e9, mass0=xp.ELECTRON_MASS_EV, q0=1.)
     reference = get_machine_parameters(line, GeneratorTwiss(), MODEL, 'z', dict(BEAM_BEAM, collisions=collisions),
                                       collision_ips=GeneratorTwiss.ip_names)
@@ -88,30 +88,45 @@ def test_beam_generator_energy_emittance_and_power_conventions(temp_context_defa
     assert reference['beambeam_tuneshift_y'] <= .09 * (1 + 1e-10)
     assert reference['beamstrahlung_model'] == 'nohg_nocw'
     # A bracketed equilibrium solve for these optics, including the Z length factor of 1.2.
-    assert reference['bunch_length_BS'] == pytest.approx(.0158741448, rel=1e-7)
-    assert reference['energy_spread_BS'] == pytest.approx(.00222913445, rel=1e-7)
+    assert reference['bunch_length_BS'] == pytest.approx(.01459565983, rel=1e-7)
+    assert reference['energy_spread_BS'] == pytest.approx(.00251024025, rel=1e-7)
     assert reference['bunch_length_BS'] > reference['bunch_length_SR'] > 0
     state = 'BS' if collisions else 'SR'
     assert reference['bunch_length'] == reference[f'bunch_length_{state}']
     assert reference['energy_spread'] == reference[f'energy_spread_{state}']
 
 
-def test_acc_model_rf_sum_uses_both_bands_and_counts_each_passage(temp_context_default_func):
+def test_rf_sum_uses_all_lattice_frequencies_and_counts_each_passage(temp_context_default_func):
     twiss = GeneratorTwiss()
     line = xt.Line(elements={'rf': xt.Cavity(frequency=400.7e6, voltage=75e6),
                              'high': xt.Cavity(frequency=800e6, voltage=60e6),
                              'nearby': xt.Cavity(frequency=800e6 - .25, voltage=-10e6),
-                             'edge_400': xt.Cavity(frequency=410e6, voltage=30e6),
-                             'edge_800': xt.Cavity(frequency=790e6, voltage=50e6)},
-                   element_names=['edge_400', 'rf', 'high', 'nearby', 'edge_800', 'rf'])
+                             'other': xt.Cavity(frequency=1.3e9, voltage=30e6),
+                             'unused': xt.Cavity()},
+                   element_names=['other', 'rf', 'high', 'nearby', 'unused', 'rf'])
     line.particle_ref = xp.Particles(energy0=45.6e9, mass0=xp.ELECTRON_MASS_EV, q0=1.)
     beam = get_machine_parameters(line, twiss, MODEL, 'z', BEAM_BEAM, collision_ips=twiss.ip_names)
-    assert beam['rf_cavities'] == ['rf', 'high', 'nearby', 'rf']
-    assert beam['rf_voltage'] == 75e6 + 60e6 - 10e6 + 75e6
-    assert beam['rf_frequency'] == 400e6 and beam['rf_harmonic'] == 121200
+    assert beam['rf_cavities'] == ['other', 'rf', 'high', 'nearby', 'rf']
+    assert beam['rf_voltage'] == 30e6 + 75e6 + 60e6 - 10e6 + 75e6
+    assert beam['rf_frequency'] == 600e6 and beam['rf_harmonic'] == 181440
     groups = beam['rf_by_frequency']
-    assert {f for f, group in groups.items() if group['selected']} == {400.7e6, 800e6, 800e6 - .25}
-    assert groups[410e6]['voltage'] == 30e6 and groups[790e6]['voltage'] == 50e6
+    assert {f for f, group in groups.items() if group['selected']} == {400.7e6, 800e6, 800e6 - .25, 1.3e9}
+    assert groups[400.7e6] == dict(names=['rf', 'rf'], voltage=150e6, selected=True)
+    assert groups[0.] == dict(names=['unused'], voltage=0., selected=False)
+
+
+def test_108_operating_point_does_not_limit_lattice_frequencies(temp_context_default_func):
+    twiss = GeneratorTwiss()
+    line = xt.Line(elements={'rf400': xt.Cavity(frequency=400e6, voltage=80e6),
+                             'rf600': xt.Cavity(harmonic=181440, voltage=75e6),
+                             'trim': xt.Cavity(frequency=600e6, voltage=-5e6),
+                             'rf800': xt.Cavity(frequency=800e6, voltage=60e6)},
+                   element_names=['rf400', 'rf600', 'trim', 'rf800', 'rf600'])
+    line.particle_ref = xp.Particles(energy0=45.6e9, mass0=xp.ELECTRON_MASS_EV, q0=1.)
+    beam = get_machine_parameters(line, twiss, 'LCC_108.4.0', 'z', BEAM_BEAM, collision_ips=twiss.ip_names)
+    assert beam['rf_cavities'] == ['rf400', 'rf600', 'trim', 'rf800', 'rf600']
+    assert beam['rf_voltage'] == 285e6
+    assert beam['rf_frequency'] == 600e6 and beam['rf_harmonic'] == 181440
 
 
 @pytest.mark.parametrize('use_harmonic', [True, False])
@@ -139,20 +154,21 @@ def test_constructor_beam_cells_use_selected_rf_and_four_ip_means_without_changi
     line.configure_radiation(model='mean')
     before = line.to_dict()
 
-    namespace = run_beam_cells(line, twiss, catalogue=dict(families={}, circuits={}, regions={}))
+    namespace = run_beam_cells(line, twiss, MODEL=MODEL, BEAM_BEAM=dict(BEAM_BEAM, ips=twiss.ip_names),
+                               catalogue=dict(families={}, circuits={}, regions={}))
     reference = namespace['machine_parameters']
     assert reference['beta_star_ips'] == twiss.ip_names
-    assert reference['rf_voltage'] == 210e6
-    assert reference['rf_frequency'] == 400e6
-    assert reference['rf_harmonic'] == 121200
-    assert reference['rf_cavities'] == ['rf_a', 'rf_b', 'rf_harmonic', 'rf_second_cavity']
+    assert reference['rf_voltage'] == 1110e6
+    assert reference['rf_frequency'] == 600e6
+    assert reference['rf_harmonic'] == 181440
+    assert reference['rf_cavities'] == ['rf_a', 'rf_b', 'rf_harmonic', 'rf_second_cavity', 'rf_other']
     groups = reference['rf_by_frequency']
     assert yaml.safe_load(yaml.safe_dump(groups)) == groups
     fundamental = next(group for group in groups.values() if 'rf_a' in group['names'])
     assert fundamental == dict(names=['rf_a', 'rf_b'], voltage=150e6, selected=True)
     second_harmonic = next(group for group in groups.values() if 'rf_harmonic' in group['names'])
     assert second_harmonic == dict(names=['rf_harmonic', 'rf_second_cavity'], voltage=60e6, selected=True)
-    assert groups[600e6] == dict(names=['rf_other'], voltage=900e6, selected=False)
+    assert groups[600e6] == dict(names=['rf_other'], voltage=900e6, selected=True)
     assert reference['sr_power_per_beam'] == pytest.approx(45e6)
     assert reference['betastar_x'] == pytest.approx(.13)
     assert reference['betastar_y'] == pytest.approx(.0025)
@@ -164,7 +180,7 @@ def test_constructor_beam_cells_use_selected_rf_and_four_ip_means_without_changi
     matched.eq_gemitt_x = 8e-10
     matched.bety = (.001, .002, .003, .008)
     namespace['tw_matched'] = matched
-    run_cells(namespace, 15)
+    run_cells(namespace, 14)
     assert namespace['initial_machine_parameters']['emittance_x'] == twiss.eq_gemitt_x
     assert namespace['machine_parameters']['emittance_x'] == matched.eq_gemitt_x
     for key in ('rf_voltage', 'rf_frequency', 'rf_harmonic', 'rf_cavities'):
@@ -174,7 +190,9 @@ def test_constructor_beam_cells_use_selected_rf_and_four_ip_means_without_changi
     assert np.isfinite(reference['bunch_length']) and reference['bunch_length'] > 0
     np.testing.assert_equal(line.to_dict(), before)
     assert line._radiation_model == 'mean'
-    assert 'Initial machine parameters' in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert 'Initial machine parameters' in output
+    assert 'Matched machine parameters' not in output
 
 
 def test_inconsistent_lattice_energy_and_number_of_ips(temp_context_default_func):
@@ -184,8 +202,7 @@ def test_inconsistent_lattice_energy_and_number_of_ips(temp_context_default_func
         get_machine_parameters(line, GeneratorTwiss(), MODEL, 'z', BEAM_BEAM, collision_ips=GeneratorTwiss.ip_names)
     line.particle_ref = xp.Particles(energy0=45.6e9, mass0=xp.ELECTRON_MASS_EV, q0=1.)
     with pytest.raises(ValueError, match='four collision IPs'):
-        get_machine_parameters(line, GeneratorTwiss(), MODEL, 'z', dict(BEAM_BEAM, num_IPs=3),
-                              collision_ips=GeneratorTwiss.ip_names[:3])
+        get_machine_parameters(line, GeneratorTwiss(), MODEL, 'z', dict(BEAM_BEAM, ips=GeneratorTwiss.ip_names[:3]))
 
 
 def test_machine_parameters_reject_vertical_crossing(temp_context_default_func):
@@ -257,7 +274,7 @@ def test_rf_frequency_and_harmonic_come_from_operating_point(temp_context_defaul
 
 
 @pytest.mark.parametrize('collisions', [False, True])
-def test_constructor_installs_zero_strength_lenses_at_selected_ips(collisions):
+def test_constructor_installs_zero_strength_lenses_at_selected_ips(collisions, capsys):
     ips = ['collision_a', 'collision_b']
     elements = {}
     for ip in ips:
@@ -273,17 +290,18 @@ def test_constructor_installs_zero_strength_lenses_at_selected_ips(collisions):
                 bunch_length=.015, bunch_population=2e11)
     ns = settings_namespace()
     ns.update(line=line, matched_beam_parameters=beam, catalogue=dict(families={}, circuits={}, regions={}))
-    ns['BEAM_BEAM']['collisions'] = collisions
-    run_cells(ns, 6, 16)
-    assert ns['collision_ips'] == ips
-    assert ns['BEAM_BEAM']['num_IPs'] == len(ips)
+    ns['BEAM_BEAM'].update(collisions=collisions, ips=ips[::-1])
+    run_cells(ns, 6, 15)
+    output = capsys.readouterr().out
+    assert ('reversed-line approximation' in output) == collisions
+    assert 'Beam-beam elements installed' not in output
     names = ns['beam_beam_elements']
-    assert names == (['beambeam_collision_a', 'beambeam_collision_b'] if collisions else [])
+    assert names == (['beambeam_collision_b', 'beambeam_collision_a'] if collisions else [])
     if not collisions:
         assert list(line.element_names) == list(elements)
     table = line.get_table()
-    assert list(table.env_name[table.element_type == 'BeamBeamBiGaussian3D']) == names
-    for ip, name in zip(ips, names):
+    assert set(table.env_name[table.element_type == 'BeamBeamBiGaussian3D']) == set(names)
+    for ip, name in zip(ns['BEAM_BEAM']['ips'], names):
         assert table['s', name] == pytest.approx(table['s', ip], abs=1e-10)
         lens = line[name]
         assert lens.scale_strength == 0. and lens.other_beam_q0 == -1.

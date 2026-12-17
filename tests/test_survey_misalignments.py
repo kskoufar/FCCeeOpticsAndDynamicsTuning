@@ -60,16 +60,24 @@ def test_published_seed_uses_pinned_version_and_stays_available_offline(tmp_path
     assert cached.read_bytes() == reviewed
 
 
-def test_survey_moves_bodies_in_six_dimensions_and_preserves_a_vertical_bend(tmp_path):
+@pytest.mark.parametrize('beam, heading', [('unsuffixed', .015), ('p', .015), ('e', np.pi - .010)])
+def test_survey_moves_bodies_in_six_dimensions_and_preserves_a_vertical_bend(tmp_path, beam, heading):
     line = xt.Line(elements={'ipa': xt.Marker(), 'q': xt.Quadrupole(length=2., k1=.2),
                              'vsei': xt.RBend(length_straight=1.5, angle=.05, rot_s_rad=-np.pi / 2)})
-    line['theta_cross'] = .03
-    survey_args = dict(element0='ipa', theta0=.015, include_element_frames=True)
+    if beam == 'unsuffixed':
+        line['theta_cross'] = .03
+    else:
+        line.particle_ref = xt.Particles(p0c=45.6e9, mass0=xt.ELECTRON_MASS_EV,
+                                         q0=1 if beam == 'p' else -1)
+        line['theta_cross.p'] = .03
+        line['theta_cross.e'] = .02  # Distinct angles expose selecting the wrong beam.
+    survey_args = dict(element0='ipa', theta0=heading, include_element_frames=True)
     nominal = line.survey(**survey_args)
     rotation = Rotation.from_euler('xyz', [.001, -.003, .002]).as_matrix()
     displacement = np.array([.008, -.003, .002])
     seed = write_seed(tmp_path / 'rigid.coo', WALL_POINTS, WALL_POINTS @ rotation.T + displacement)
-    errors.install_survey_misalignments(line, seed)
+    record = errors.install_survey_misalignments(line, seed)
+    assert record['theta0'] == pytest.approx(heading)
 
     assert line['on_error_survey'] == 0.
     np.testing.assert_array_equal(line.survey(**survey_args).XYZ_elem_start, nominal.XYZ_elem_start)
@@ -132,16 +140,50 @@ def test_bpm_follows_survey_at_its_own_position_once_and_retains_residuals(tmp_p
         assert line['on_error_bpm'] == 1.
 
 
-def test_shared_girder_transfers_one_rigid_placement_to_its_sextupole(tmp_path):
+@pytest.mark.parametrize('survey_first', [False, True])
+def test_sss_survey_adds_one_shared_roll_and_preserves_the_bpm_residual(tmp_path, survey_first):
+    line = xt.Line(elements={'ipa': xt.Marker(), 'q': xt.Quadrupole(length=1.),
+                             'bpm_q': xt.Marker(), 's': xt.Sextupole(length=.3)})
+    line['theta_cross'] = 0.
+    mapping = {'Q': [dict(category='arc_quadrupole', elements=['q'])],
+               'S': [dict(category='arc_sextupole', elements=['s'])]}
+    recipe = dict(TRUNCATION=2.5, MAGNET_MISALIGNMENT_ERRORS=[
+        dict(elements=['q'], axes=dict(rot_s_rad=dict(systematic=80e-6))),
+        dict(elements=['s'], relative_to='arc_quadrupole', axes=dict(rot_s_rad=dict(systematic=-30e-6)))],
+        BPM_READOUT_ERRORS=[dict(elements=['q'], axes=dict(rot_s_rad=dict(systematic=15e-6)))])
+    samples = errors.sample_errors(line, recipe, mapping)
+    errors.install_magnet_misalignment_errors(line, samples)
+    rotation = Rotation.from_euler('z', .001).as_matrix()
+    seed = write_seed(tmp_path / 'sss.coo', WALL_POINTS, WALL_POINTS @ rotation.T)
+    if survey_first:
+        errors.install_survey_misalignments(line, seed)
+    errors.install_bpm_readout_errors(line, samples)
+    if not survey_first:
+        errors.install_survey_misalignments(line, seed)
+    line['on_error_alignment'] = line['on_error_bpm'] = 1.
+    for strength in (0., .5, 1.):
+        line['on_error_survey'] = strength
+        roll = 80e-6 + strength * .001
+        assert line['q'].rot_s_rad_no_frame == pytest.approx(roll)
+        assert line['s'].rot_s_rad_no_frame == pytest.approx(roll - 30e-6)
+        assert errors.get_bpm_alignment(line)['bpm_q']['rot_s_rad'] == pytest.approx(roll + 15e-6)
+
+
+@pytest.mark.parametrize('sss', [True, False])
+def test_shared_girder_transfers_one_rigid_placement_to_its_sextupole(tmp_path, sss):
     line = xt.Line(elements={'ipa': xt.Marker(), 'q': xt.Quadrupole(length=1.),
                              'd': xt.Drift(length=3.), 's': xt.Sextupole(length=1.)})
     line['theta_cross'] = 0.
     mapping = {name: [dict(category=category, elements=[name])]
                for name, category in [('q', 'arc_quadrupole'), ('s', 'arc_sextupole')]}
-    recipe = dict(TRUNCATION=3., GIRDER_MISALIGNMENT_ERRORS=dict(shift_x=dict(systematic=100e-6)))
-    samples = errors.sample_errors(line, recipe, mapping)
-    errors.install_girder_misalignment_errors(line, samples)
-    assert line.metadata['tuning_errors']['magnets']['s']['girder'] == 'q'
+    axes = dict(shift_x=dict(systematic=100e-6))
+    if sss:
+        recipe = dict(TRUNCATION=3., MAGNET_MISALIGNMENT_ERRORS=[
+            dict(elements=['q'], axes=axes), dict(elements=['s'], relative_to='arc_quadrupole', axes=axes)])
+    else:
+        recipe = dict(TRUNCATION=3., GIRDER_MISALIGNMENT_ERRORS=axes)
+    metadata = errors.install_errors(line, recipe, mapping)
+    assert metadata['magnets']['s']['relative_to' if sss else 'girder'] == 'q'
     nominal = line.survey(include_element_frames=True)
 
     # A distant wall point influences an independent sextupole fit but lies outside the quad's window.

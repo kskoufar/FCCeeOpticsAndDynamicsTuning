@@ -178,7 +178,7 @@ def test_arc_requirement_uses_all_overridden_contributions(tmp_path, enable):
 
 
 def test_custom_arc_harmonic_does_not_inherit_alternating_signs(model_input, magnets_by_family):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     definitions['FIELD_ERRORS'].append(dict(
         magnet_categories=['arc_dipole'],

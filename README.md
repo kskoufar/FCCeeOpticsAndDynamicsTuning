@@ -1,21 +1,31 @@
 # FCCeeOpticsAndDynamicsTuning
 
-An Xsuite toolkit for preparing FCC-ee lattices and studying optics and performance tuning. The current
-worked example uses the LCC_107.0.3 Z positron lattice.
+Prepare the FCC-ee collider for optics and performance studies in Xsuite. The constructor supports the Z and top operating points of `LCC_108.4.0` for positrons, electrons or both beams.
 
-Run the constructor from the repository root with an Xsuite environment active.
+## Run the constructor
+
+Open [000_construct_lattice.py](lattice_preparation/000_construct_lattice.py) in VS Code and run its numbered cells in order. Use `lattice_preparation` as the Interactive Window working directory. To run the same file from the repository root with an Xsuite environment active, use
 
 ```sh
 python lattice_preparation/000_construct_lattice.py
 ```
 
-For VS Code use the numbered cells with `lattice_preparation` as the Interactive Window working directory.
-The constructor reads knob and error definitions from the local checkout. Each release tag records
-the definitions at the same filenames. The default run saves the prepared line and run parameters
-under `prepared_lattices/LCC_107.0.3/z/`.
-See the [project guide](PROJECT_CONTEXT.md) for inputs, dependencies, error and knob conventions, study
-workflows and known limitations.
+In cell 2, choose `MODE = 'z'` or `'t'` and `BEAM = 'p'`, `'e'` or `'both'`. The default prepares both beams at Z. The constructor downloads missing ACC-model geometry and strengths. To use a local checkout or a saved line, set `LOCAL_MODEL` to its path.
 
-- [Z error definitions and tolerances](model_definitions/LCC_107.0.3/z/errors/fccee_z_errors.yaml)
-- [Z knob definitions and weights](model_definitions/LCC_107.0.3/z/knobs/fccee_z_knobs.yaml)
-- [Source and decision record](PROJECT_HISTORY.md) · [Agent instructions](AGENTS.md)
+| Cells | What they prepare |
+| --- | --- |
+| 1–7 | Load each beam and its circuit catalogue. Group the magnets. Cell 7 is an optional 4D optics check. |
+| 8–10 | Install ring, IP and optional custom knobs, then magnet misalignments, BPM offsets and magnetic field errors. Arc sextupoles follow their quadrupoles with a relative alignment error. The survey and trim-coil response are optional. |
+| 11–14 | Compensate radiation losses and apply tapering. Use each beam’s 6D optics for its tune, chromaticity and sideband targets. Calculate machine parameters before and after matching. |
+| 15–18 | Install and ramp the beam–beam lenses when collisions are enabled. Switch the lenses off for the final optics and save each requested beam. |
+
+## Model definitions
+
+| Mode | Installation recipes |
+| --- | --- |
+| Z | [Knobs](model_definitions/LCC_108.4.0/z/knobs/fccee_z_knobs.yaml) · [Errors](model_definitions/LCC_108.4.0/z/errors/fccee_z_errors.yaml) |
+| T | [Knobs](model_definitions/LCC_108.4.0/t/knobs/fccee_t_knobs.yaml) · [Errors](model_definitions/LCC_108.4.0/t/errors/fccee_t_errors.yaml) |
+
+With the defaults, the constructor writes a lattice JSON and a machine-parameter YAML per beam under `prepared_lattices/LCC_108.4.0/z/`. Set `OUTPUT_FILE = None` to work in memory.
+
+The [project guide](PROJECT_CONTEXT.md) describes the physics conventions, knob calibrations, error coverage and open questions. The [source record](PROJECT_HISTORY.md) identifies the inputs used for this implementation.

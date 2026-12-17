@@ -6,6 +6,7 @@ import pytest
 import xtrack as xt
 
 from lattice_preparation import knobs
+from lattice_preparation.lattice_io import local_definition_path, read_yaml
 
 
 @pytest.fixture
@@ -16,6 +17,52 @@ def line(temp_context_default_func):
     env.new('q2', xt.Quadrupole, length=3., k1='kf')
     env.new('q3', xt.Quadrupole, length=4., k1='kd')
     return env.new_line(components=['q1', 'q2', 'q3'])
+
+
+@pytest.mark.parametrize('mode,beam,kind', [('z', 'e', 'additive'), ('t', 'p', 'scale')])
+@pytest.mark.parametrize('section,install,element_type,field,families', [
+    ('TUNE', knobs.install_tune_knobs, xt.Quadrupole, 'k1', {'kqf2': .2, 'kqd1': -.3}),
+    ('CHROMATICITY', knobs.install_chromaticity_knobs, xt.Sextupole, 'k2',
+     {'ksf1': .4, 'ksf2': .5, 'ksd1': -.3, 'ksd2': -.6}),
+])
+def test_family_trims_select_one_beam(mode, beam, kind, section, install, element_type, field,
+                                      families, temp_context_default_func):
+    env = xt.Environment()
+    for species in ('p', 'e'):
+        magnets = []
+        for family, strength in families.items():
+            variable = f'{family}.{species}'
+            magnet = f'magnet_{variable}'
+            env[variable] = strength
+            env.new(magnet, element_type, length=1., **{field: env.ref[variable]})
+            magnets.append(magnet)
+        env.new_line(components=magnets, name=species)
+
+    recipe = read_yaml(local_definition_path('LCC_108.4.0', mode, 'knobs'))
+    group = recipe[section]
+    line = env[beam]
+    with pytest.raises(ValueError, match='select beam'):
+        install(line, group)
+    assert group['switch'] not in env.vars
+    line.particle_ref = xt.Particles(q0=1 if beam == 'p' else -1)
+    with pytest.warns(UserWarning, match='missing'):
+        tunes, chromaticities = knobs.install_correction_knobs(
+            line, {section: group}, tune_type=kind, chromaticity_type=kind)
+    names = tunes if section == 'TUNE' else chromaticities
+    assert names == [f'{family}_{section.lower()}_corr' for family in families]
+    installed = knobs.install_knobs(line, {section: group}, tune_type=kind, chromaticity_type=kind, beam=beam)
+    assert installed[section.lower()] == names
+    neutral = 0. if kind == 'additive' else 1.
+    for name in names:
+        assert line[name] == neutral
+    other = 'p' if beam == 'e' else 'e'
+    for name, (family, original) in zip(names, families.items()):
+        line[name] = neutral + .1
+        expected = original + .1 if kind == 'additive' else original * 1.1
+        assert getattr(line[f'magnet_{family}.{beam}'], field) == pytest.approx(expected)
+        assert getattr(env[other][f'magnet_{family}.{other}'], field) == original
+    record = 'tunes' if section == 'TUNE' else 'chromaticity'
+    assert line.metadata['correction_knobs'][record]['family_knobs'] == [f'{family}.{beam}' for family in families]
 
 
 @pytest.mark.parametrize('suffix,install,group', [
@@ -104,6 +151,34 @@ def test_switch_driven_by_its_family_is_rejected_before_creating_knobs(line):
     assert 'kd_tune_corr' not in line.vars and 'kf_tune_corr' not in line.vars
 
 
+@pytest.mark.parametrize('mode,beam', [('z', 'p'), ('t', 'e')])
+def test_second_order_recipe_selects_quadrupoles_on_one_beam(mode, beam, temp_context_default_func):
+    env = xt.Environment()
+    for species in ('p', 'e'):
+        magnets = []
+        for family, strength in [('kqf2', .2), ('kqd1', -.3)]:
+            variable = f'{family}.{species}'
+            magnet = f'magnet_{variable}'
+            env[variable] = strength
+            env.new(magnet, xt.Quadrupole, length=2., k1=env.ref[variable], knl=[0., 0., 0., .1])
+            magnets.append(magnet)
+        env.new_line(components=magnets, name=species)
+
+    section = 'SECOND_ORDER_CHROMATICITY'
+    group = read_yaml(local_definition_path('LCC_108.4.0', mode, 'knobs'))[section]
+    with pytest.raises(ValueError, match='select beam'):
+        knobs.install_second_order_chrom_knobs(env[beam], group)
+    names = knobs.install_knobs(env[beam], {section: group}, beam=beam)[section.lower()]
+    assert names == ['dko_arc_f', 'dko_arc_d']
+    assert [env[name] for name in names] == [0., 0.]
+    env['dko_arc_f'], env['dko_arc_d'] = .01, -.02
+    for species in ('p', 'e'):
+        qf, qd = [env[name] for name in env[species].element_names]
+        assert (qf.k1, qd.k1) == (.2, -.3)
+        expected = (.12, .06) if species == beam else (.1, .1)
+        assert (qf.knl[3], qd.knl[3]) == pytest.approx(expected)
+
+
 def test_second_order_reuses_only_connected_magnets(line, tmp_path):
     setup = dict(families=['kf', 'kd'], knobs=['oct_f', 'oct_d'], switch='oct_switch')
     line['oct_switch'], line['oct_f'] = .25, .02
@@ -147,45 +222,13 @@ def test_second_order_reports_an_element_name_collision_before_creating_controls
     assert 'oct_f' not in line.vars
 
 
-def test_shared_weighted_second_order_is_independent_of_the_nonlinear_master(line):
+def test_shared_weighted_second_order_is_independent_of_quadrupole_strength(line):
     definition = dict(switch='gate', knobs=[dict(knob_name='common_oct', targets=[
         dict(elements_controlled_by=['kf', 'kd'], weight=dict(name='oct_weight', value=2.))])])
     knobs.install_second_order_chrom_knobs(line, definition)
     line['common_oct'], line['gate'] = .01, .5
-    knobs.install_nonlinear_switch(line)
-    line['on_nonlinear'] = 0.
+    line['kf'], line['kd'] = 0., 0.
     line['oct_weight'] = 3.
     knobs.install_second_order_chrom_knobs(line, definition)
     for host in ['q1', 'q2', 'q3']:
         assert line[host].knl[3] == pytest.approx(.015 * line[host].length)
-
-
-@pytest.mark.parametrize('source_knobs_present', [False, True])
-def test_nominal_sextupole_match_uses_the_source_selection(model_input, source_knobs_present):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
-    # This DS sextupole shares ksf1 with sf1a.0, but is outside the nominal match.
-    line.env.new('sf1br.0', xt.Sextupole, length=.3, k2='ksf1')
-    line = line.env.new_line(components=[*line.element_names, 'sf1br.0'])
-    patterns = {'sf.k2n.chroma.knob': 'sf[12]a.*', 'sd.k2n.chroma.knob': 'sd[12]a.*'}
-    if source_knobs_present:
-        for knob in patterns:
-            line[knob] = .01
-            prefix = knob[:2]
-            for name in (f'{prefix}1a.0', f'{prefix}2a.0'):
-                line.ref[name].k2 += line.ref[knob]
-    knobs.install_matching_knobs(line, ['kqf2', 'kqd1'], patterns, check_only=True)
-    knobs.install_nonlinear_switch(line)
-    knobs.install_matching_knobs(line, ['kqf2', 'kqd1'], patterns)
-    assert line['sf.k2n.chroma.knob'] == (.01 if source_knobs_present else 0.)
-    line['sf.k2n.chroma.knob'] = .03
-    assert line['sf1a.0'].k2 == pytest.approx(.33)
-    assert line['sf2a.0'].k2 == pytest.approx(.23)
-    assert line['sf1br.0'].k2 == pytest.approx(.30)
-    assert line['sd1a.0'].k2 == pytest.approx(-.29 if source_knobs_present else -.30)
-    line['on_nonlinear'] = 0.
-    assert line['sf1a.0'].k2 == 0.
-
-    # A saved knob connected to one extra DS sextupole would change the reference match.
-    line.ref['sf1br.0'].k2 += line.ref['sf.k2n.chroma.knob']
-    with pytest.raises(ValueError, match='sf1br.0 outside its matching selection'):
-        knobs.install_matching_knobs(line, ['kqf2', 'kqd1'], patterns, check_only=True)

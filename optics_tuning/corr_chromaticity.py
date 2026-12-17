@@ -62,7 +62,7 @@ def install_chromaticity_knobs(line):
     """Install new family trims initialized to zero and return their names.
 
     Append to the existing family expressions. All dependent sextupoles inherit
-    the trims and their existing on_nonlinear scaling.
+    the trims.
     """
     families = SEXTUPOLE_FAMILY_KNOBS
     knobs = [f'd{family}_chromaticity' for family in families]

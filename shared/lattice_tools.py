@@ -14,6 +14,12 @@ def horizontal_sideband_target(qx, qs, sideband):
     return integer_qx + lower_sideband + sideband * qs
 
 
+def tune_chroma_targets(tw6d):
+    """Return the four rounded targets from this beam's tapered 6D Twiss."""
+    return dict(qx=round(tw6d.qx, 4), qy=round(tw6d.qy, 4),
+                dqx=round(tw6d.dqx, 2), dqy=round(tw6d.dqy, 2))
+
+
 def match_tune_chroma(line, targets, tune_knobs, chromaticity_knobs):
     """Adjust the line's tune knobs, then its chromaticity knobs, using 6D matching."""
     if not tune_knobs or not chromaticity_knobs:
@@ -29,6 +35,13 @@ def print_match_results(twiss, targets):
     print('Quantity     Requested      Achieved')
     for key, target in targets.items():
         print(f'{key:6}    {target:10.6f}    {twiss[key]:10.6f}')
+
+
+def radiation_optics(line):
+    """Compensate radiation energy loss and return the 6D equilibrium optics."""
+    line.configure_radiation(model='mean')
+    line.compensate_radiation_energy_loss()
+    return line.twiss(method='6d', radiation_analysis=True, radiation_integrals=True)
 
 
 def print_4d_optics(twiss, ip_names):

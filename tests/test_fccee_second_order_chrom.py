@@ -31,7 +31,6 @@ def quad_line():
     line.ref['qd1am.0'].k1 = 3 * line.ref['kqd1']
     # A similarly named but independent quadrupole and a controlled bend are excluded.
     line.ref['bend'].k1 = line.ref['kqf2']
-    line['on_nonlinear'] = .25
     line['existing_octupole'] = .2
     line.ref['qf2a.0'].knl[3] = line.ref['existing_octupole']
     return line
@@ -53,8 +52,6 @@ def test_k3_trims_follow_controlled_quadrupoles_and_reload(module, tmp_path):
     line.set(knobs, [4., -2.])
     line['existing_octupole'] = .4
     np.testing.assert_allclose([line[n].knl[3] for n in names], [4.4, 12., 8., -4., -3., 0., 0.])
-    # Physical trims must not get scaled again by on_nonlinear during the ramp.
-    line['on_nonlinear'] = .5
     line['optics_trim'] = .3
     line['kqf2'] = line['kqd1'] = 0.  # No division by the family or dependence on k1.
     np.testing.assert_allclose([line[n].knl[3] for n in names], [4.4, 12., 8., -4., -3., 0., 0.])
@@ -88,7 +85,6 @@ def test_installer_rejects_existing_knobs_before_changes(module):
 
 def test_response_targets_and_metrics_use_consistent_derivative_conventions(module, monkeypatch):
     line = quad_line()
-    line['on_nonlinear'] = 1.
     knobs = module.install_second_order_chrom_knobs(line)
     matrix = np.array([[2000., 400.], [-1000., -1100.]])  # d(Q'')/dk3
     calls = []
@@ -98,8 +94,8 @@ def test_response_targets_and_metrics_use_consistent_derivative_conventions(modu
             assert kwargs['method'] == '4d' and kwargs['delta0'] == 0.
             assert kwargs['delta_chrom'] == 2e-4
             assert kwargs['radiation_integrals'] is False
-        calls.append(line['on_nonlinear'])
-        values = np.array([40., -150.])*line['on_nonlinear'] + matrix @ np.array(line.get(knobs))
+        calls.append(line['existing_octupole'])
+        values = np.array([40., -150.]) + matrix @ np.array(line.get(knobs))
         return xd.Table(dict(name=np.array(['ip']), particle_on_co=object(),
                              completed_init='periodic', periodic=True, ddqx=values[0], ddqy=values[1]), col_names=['name'])
     monkeypatch.setattr(line, 'twiss', evaluate)
@@ -113,11 +109,9 @@ def test_response_targets_and_metrics_use_consistent_derivative_conventions(modu
     assert not opt.action_twiss.allow_twiss_failure
     assert opt.action_twiss.kwargs['delta_chrom'] == 2e-4
     np.testing.assert_allclose(opt.response.matrix, matrix)
-    assert calls[1:] == [1.]*5  # Includes default-action setup.
-    assert line['on_nonlinear'] == 1.
+    assert calls[1:] == [.2]*5  # Includes default-action setup.
     np.testing.assert_allclose(line.get(knobs), 0.)
     np.testing.assert_allclose(opt.ideal_second_order_chrom, [20., -75.])
-    line['on_nonlinear'] = 1.
     tw = evaluate()
     assert opt.goal(tw)
     tw['ddqx'] += 4.
@@ -157,9 +151,9 @@ def test_builder_leaves_nonlinear_strength_unchanged_on_failure(module, monkeypa
     line = quad_line()
     module.install_second_order_chrom_knobs(line)
     def fail(co_guess, *, chrom, **kwargs):
-        assert chrom and line['on_nonlinear'] == .25
+        assert chrom and line['existing_octupole'] == .2
         raise ValueError('failed nominal Twiss')
     monkeypatch.setattr(line, 'twiss', fail)
     with pytest.raises(ValueError, match='nominal Twiss'):
         module.build_second_order_chrom_optimizer(line, xd.Table(dict(name=np.array(['ip']), ddqx=40., ddqy=-150.), col_names=['name']))
-    assert line['on_nonlinear'] == .25
+    assert line['existing_octupole'] == .2

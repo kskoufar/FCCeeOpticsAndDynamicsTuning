@@ -1,0 +1,324 @@
+# LCC_108.4.0 Z errors, either beam. Magnet selection uses the native 108 lattice and circuits.
+# Arc QF/QD and SF/SD: “Predicted manufacturing field error” tables at 10 mm.
+# Other sources include the inherited Z error recipe and the 6 November tuning table (slides 2–3, 22–23).
+# https://indico.cern.ch/event/1748094/contributions/7347488/attachments/3376666/6062233/LCC_tuning06112026.pdf
+
+TRUNCATION: 2.5  # Gaussian cut in input sigmas.
+
+# Magnetic field errors
+# ---------------------
+# Set line['on_error_field'] = 1. to activate static multipoles and trim-coil fields.
+# Each field-error group or harmonic can override the defaults below.
+FIELD_ERROR_DEFAULTS:
+  reference_radius: 0.01  # Radius in metres where the bN and aN field coefficients are quoted.
+  error_category: relative  # relative scales the error to a reference. absolute specifies an added strength.
+  reference: live  # live follows the clean main strength during tuning. initial uses its value at installation.
+  reference_frame: line  # line means the supplied coefficients already use the tracked beam's axes.
+  # aperture_2_clockwise converts outer-bore data (x outward, y up, s clockwise) for both fixed errors and random draws.
+  B_ref: null  # Relative bN/aN use the main field by default. Absolute bN/aN need their external reference field here.
+  integrated: null  # For absolute or external inputs, null follows the magnet's length convention.
+  # true means length is included (B_ref in T·m). false applies the magnet length (B_ref in T).
+
+# Static multipoles
+# bN is normal and aN is skew (1 = dipole, 2 = quadrupole, 3 = sextupole). main selects the magnet's design harmonic.
+# For bN/aN, 10 in '1e-4' units and 0.001 in fraction units both mean 0.1% of the reference field at the given radius.
+# For Xsuite strengths (kN or kNs), use native units. For example, absolute k2 is in m⁻³ before length integration.
+# Groups that select the same magnet add their contributions. Each physical magnet gets its own random draw per contribution.
+FIELD_ERRORS:
+  # Quadrupole manufacturing table, Z(v1) rows. b1/a1 give the dipole fields at the nominal centre.
+  # systematic is the mean (default 0). random_sigma is the one-sigma spread between magnets.
+  - name: arc_quadrupole_qf
+    magnet_categories:
+      - arc_quadrupole
+    family_pattern: '^QF.*$'
+    reference_frame: aperture_2_clockwise
+    units: '1e-4'
+    harmonics:
+      b1: {systematic: -187, random_sigma: 62}
+      b2: {systematic: -4.5, random_sigma: 23.3}  # Relative gradient error (ΔG).
+      b3: {systematic: -10.51, random_sigma: 4}
+  - name: arc_quadrupole_qd
+    magnet_categories:
+      - arc_quadrupole
+    family_pattern: '^QD.*$'
+    reference_frame: aperture_2_clockwise
+    units: '1e-4'
+    harmonics:
+      b1: {systematic: -149, random_sigma: 61}
+      b2: {systematic: -3.4, random_sigma: 19.6}  # Relative gradient error (ΔG).
+      b3: {systematic: -8.43, random_sigma: 4}
+
+  # Both quadrupole families. The slide gives ±1σ through n=3 and ±3σ above it.
+  - name: arc_quadrupole
+    magnet_categories:
+      - arc_quadrupole
+    family_pattern: '^Q[FD].*$'
+    reference_frame: aperture_2_clockwise
+    units: '1e-4'
+    harmonics:
+      a1: {random_sigma: 23}
+      a2: {random_sigma: 12}
+      a3: {random_sigma: 2}
+      b4: {random_sigma: 1}
+      a4: {random_sigma: 1}
+      b5: {random_sigma: 0.1666666667}  # 0.5 / 3
+      a5: {random_sigma: 0.1666666667}
+
+  # The sextupole manufacturing slide gives one table for SF and SD. All means are zero.
+  - name: arc_sextupole
+    magnet_categories:
+      - arc_sextupole
+    family_pattern: '^S[FD].*$'
+    units: '1e-4'
+    harmonics:
+      b1: {random_sigma: 41.5}
+      a1: {random_sigma: 41.4}
+      b2: {random_sigma: 20.3}
+      a2: {random_sigma: 20.1}
+      b3: {random_sigma: 8.86}
+      a3: {random_sigma: 3.18}
+      b4: {random_sigma: 1.6666666667}  # 5 / 3
+      a4: {random_sigma: 1.6666666667}
+      b5: {random_sigma: 0.3333333333}  # 1 / 3
+      a5: {random_sigma: 0.3333333333}
+
+  # For n > 5 both slides quote ±0.4 units at 3σ without specifying the last order.
+
+  # The November dipole prescription omits a3.
+  - name: arc_dipoles
+    magnet_categories:
+      - arc_dipole
+    reference_frame: aperture_2_clockwise
+    units: '1e-4'
+    harmonics:
+      b1: {systematic: 0, random_sigma: 10}
+      a1: {systematic: 0, random_sigma: 10}
+      b2: {systematic: 0, random_sigma: 5}
+      a2: {systematic: 1, random_sigma: 2}
+      b3: {systematic: 0.5, random_sigma: 0.5}
+      b4: {systematic: -0.5, random_sigma: 0.5}
+      a4: {systematic: 0.1, random_sigma: 0.1}
+
+  # The arc-octupole field and placement tolerances come from fccee_xsuite_tuning/error_recipe.py, SIGMAS['arc_other'].
+  # Both are retained for cross-checking. The November table has no dedicated arc-octupole row.
+  - name: arc_octupole
+    magnet_categories:
+      - arc_octupole
+    units: '1e-4'
+    harmonics:
+      main: {systematic: 0, random_sigma: 2.0}
+
+  # Insertion regions and straight sections.
+  - name: insertion_dipoles
+    magnet_categories:
+      - fd_to_cs_dipole
+      - straight_dipole
+    units: '1e-4'
+    harmonics:
+      main: {systematic: 0, random_sigma: 10.0}
+  - name: ip_to_fd
+    magnet_categories:
+      - ip_to_fd_quadrupole
+      - ip_to_fd_octupole
+    units: '1e-4'
+    harmonics:
+      main: {systematic: 0, random_sigma: 0.5}
+  - name: fd_to_cs
+    magnet_categories:
+      - fd_to_cs_quadrupole
+      - fd_to_cs_sextupole
+      - fd_to_cs_octupole
+      - fd_to_cs_decapole
+    units: '1e-4'
+    harmonics:
+      main: {systematic: 0, random_sigma: 1.0}
+  - name: outer_ir_and_straight
+    magnet_categories:
+      - cs_to_ds_quadrupole
+      - straight_quadrupole
+    units: '1e-4'
+    harmonics:
+      main: {systematic: 0, random_sigma: 2.0}
+
+# Skew trim-coil fields
+# Sukara, Skew Quad Perturbations (29 June 2026), Fig. 2, Z-V2 row. The November tuning slides give the a4 formula (slide 22).
+# Z-V2 uses the 106.2.3 reference gradients. The annotated |a4| limits are 400 (SF) and 800 (SD).
+SKEW_TRIM_COIL_INDUCED_ERRORS:
+  magnet_categories:
+    - arc_sextupole
+  skew_gradient_per_ampere: 0.0430  # Skew gradient [T/m] per ampere, assumed common to SF and SD.
+  response_current_limit_A: 3.10  # Maximum absolute current used by the fits [A].
+  reference_radius: 0.01  # Harmonics are in units of 1e-4 of the sextupole field at 10 mm.
+
+  # b1: coefficients multiply powers of u = clipped current / current limit, at the stated reference gradient.
+  # a4 = slope × clipped current / G + offset, using the actual sextupole G = |B''|/2 [T/m²].
+  families:
+    SF:
+      family_pattern: '^SF.*$'
+      harmonics:
+        b1:  # Blue curve at G = 23.4 T/m².
+          coefficients: {2: -5.98, 4: -3.12}
+          limits: [-9.05, 0]
+        a4:
+          coefficients: {slope: -3460.0, offset: -0.0225}
+          limits: [-400, 400]
+    SD:
+      family_pattern: '^SD.*$'
+      harmonics:
+        b1:  # Orange curve at G = 13.1 T/m².
+          coefficients: {2: -7.2, 4: -77.4, 6: 40.7}
+          limits: [-44.3, 0]
+        a4:
+          coefficients: {slope: -3460.0, offset: -0.0225}
+          limits: [-800, 800]
+
+# Mechanical alignment
+# on_error_alignment controls placement. Shifts are in metres and rolls in radians.
+MAGNET_MISALIGNMENT_ERRORS:
+  - name: arc_dipole
+    magnet_categories:
+      - arc_dipole
+    axes:
+      shift_x: {random_sigma: 1000.0e-6}
+      shift_y: {random_sigma: 1000.0e-6}
+      shift_s: {random_sigma: 500.0e-6}
+      rot_s_rad: {random_sigma: 1000.0e-6}
+  # SSS alignment note, December 2026. The quadrupole sets the assembly position in the tunnel.
+  # Keep the existing 500 µm longitudinal and 150 µrad roll budgets pending confirmation.
+  - name: arc_quadrupole
+    magnet_categories:
+      - arc_quadrupole
+    axes:
+      shift_x: {random_sigma: 150.0e-6}
+      shift_y: {random_sigma: 150.0e-6}
+      shift_s: {random_sigma: 500.0e-6}
+      rot_s_rad: {random_sigma: 150.0e-6}
+
+  # Each sextupole follows its quadrupole plus one relative error per axis, √(100² + 100²) µm or µrad.
+  - name: arc_sextupole
+    magnet_categories:
+      - arc_sextupole
+    relative_to: arc_quadrupole
+    axes:
+      shift_x: {random_sigma: 141.4213562373e-6}
+      shift_y: {random_sigma: 141.4213562373e-6}
+      shift_s: {random_sigma: 141.4213562373e-6}
+      rot_s_rad: {random_sigma: 141.4213562373e-6}
+
+  # Arc octupoles retain the original fccee_xsuite_tuning arc_other tolerance.
+  - name: arc_octupole
+    magnet_categories:
+      - arc_octupole
+    axes:
+      shift_x: {random_sigma: 100.0e-6}
+      shift_y: {random_sigma: 100.0e-6}
+      shift_s: {random_sigma: 100.0e-6}
+      rot_s_rad: {random_sigma: 100.0e-6}
+
+  # Interaction regions, from the IP to the dispersion suppressor.
+  - name: ip_to_fd_quadrupole
+    magnet_categories:
+      - ip_to_fd_quadrupole
+    axes:
+      shift_x: {random_sigma: 30.0e-6}
+      shift_y: {random_sigma: 30.0e-6}
+      shift_s: {random_sigma: 100.0e-6}
+      rot_s_rad: {random_sigma: 30.0e-6}
+  - name: ip_to_fd_octupole
+    magnet_categories:
+      - ip_to_fd_octupole
+    axes:
+      shift_x: {random_sigma: 30.0e-6}
+      shift_y: {random_sigma: 30.0e-6}
+      shift_s: {random_sigma: 100.0e-6}
+      rot_s_rad: {random_sigma: 30.0e-6}
+
+  # IR dipoles use the inherited straight-dipole placement tolerances.
+  - name: fd_to_cs_dipole
+    magnet_categories:
+      - fd_to_cs_dipole
+    axes:
+      shift_x: {random_sigma: 1000.0e-6}
+      shift_y: {random_sigma: 1000.0e-6}
+      shift_s: {random_sigma: 100.0e-6}
+      rot_s_rad: {random_sigma: 1000.0e-6}
+  - name: fd_to_cs_quadrupole
+    magnet_categories:
+      - fd_to_cs_quadrupole
+    axes:
+      shift_x: {random_sigma: 50.0e-6}
+      shift_y: {random_sigma: 50.0e-6}
+      shift_s: {random_sigma: 100.0e-6}
+      rot_s_rad: {random_sigma: 50.0e-6}
+  - name: fd_to_cs_sextupole
+    magnet_categories:
+      - fd_to_cs_sextupole
+    axes:
+      shift_x: {random_sigma: 50.0e-6}
+      shift_y: {random_sigma: 50.0e-6}
+      shift_s: {random_sigma: 100.0e-6}
+      rot_s_rad: {random_sigma: 50.0e-6}
+  - name: fd_to_cs_octupole
+    magnet_categories:
+      - fd_to_cs_octupole
+    axes:
+      shift_x: {random_sigma: 50.0e-6}
+      shift_y: {random_sigma: 50.0e-6}
+      shift_s: {random_sigma: 100.0e-6}
+      rot_s_rad: {random_sigma: 50.0e-6}
+  - name: fd_to_cs_decapole
+    magnet_categories:
+      - fd_to_cs_decapole
+    axes:
+      shift_x: {random_sigma: 50.0e-6}
+      shift_y: {random_sigma: 50.0e-6}
+      shift_s: {random_sigma: 100.0e-6}
+      rot_s_rad: {random_sigma: 50.0e-6}
+
+  - name: cs_to_ds_quadrupole
+    magnet_categories:
+      - cs_to_ds_quadrupole
+    axes:
+      shift_x: {random_sigma: 100.0e-6}
+      shift_y: {random_sigma: 100.0e-6}
+      shift_s: {random_sigma: 100.0e-6}
+      rot_s_rad: {random_sigma: 100.0e-6}
+
+  # Straight sections.
+  - name: straight_dipole
+    magnet_categories:
+      - straight_dipole
+    axes:
+      shift_x: {random_sigma: 1000.0e-6}
+      shift_y: {random_sigma: 1000.0e-6}
+      shift_s: {random_sigma: 100.0e-6}
+      rot_s_rad: {random_sigma: 1000.0e-6}
+  - name: straight_quadrupole
+    magnet_categories:
+      - straight_quadrupole
+    axes:
+      shift_x: {random_sigma: 100.0e-6}
+      shift_y: {random_sigma: 100.0e-6}
+      shift_s: {random_sigma: 100.0e-6}
+      rot_s_rad: {random_sigma: 100.0e-6}
+
+# on_error_bpm enables the residual BPM offsets after beam-based alignment.
+# In the arc and DS, offsets [m] and roll [rad] are relative to the quadrupole.
+BPM_READOUT_ERRORS:
+  - name: arc_and_ds_bpms
+    magnet_categories:
+      - arc_quadrupole
+    axes:
+      shift_x: {random_sigma: 40.0e-6}
+      shift_y: {random_sigma: 20.0e-6}
+      rot_s_rad: {random_sigma: 500.0e-6}
+  - name: straight_and_ir_bpms
+    magnet_categories:
+      - ip_to_fd_quadrupole
+      - fd_to_cs_quadrupole
+      - cs_to_ds_quadrupole
+      - straight_quadrupole
+    axes:
+      shift_x: {random_sigma: 20.0e-6}
+      shift_y: {random_sigma: 20.0e-6}
+      rot_s_rad: {random_sigma: 500.0e-6}

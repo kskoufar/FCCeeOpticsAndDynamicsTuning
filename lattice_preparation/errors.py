@@ -10,10 +10,10 @@ Catalogue Family/circuit/region rows are generated before installing errors.
 Explicit element overrides patch category defaults without modifying them.
 Typed category labels select the original tolerances and support rules.
 Reference frames are selected in the definitions; older centre dictionaries
-retain their LCC arc signs. The nearest-quadrupole girder approximation
-and post-BBA BPM assumptions are retained. Independent magnets have independent
-random errors; actual Xsuite slices use their common parent.
-Magnet alignment, girder motion, field errors and BPM residuals each start
+retain their LCC arc signs. In an SSS the quadrupole sets the placement,
+and each sextupole adds a residual relative to its quadrupole.
+Actual Xsuite slices use their common parent.
+Magnet alignment, field errors and BPM residuals each start
 switched off. Turning on a family uses its installed random and systematic terms.
 
 sample_errors reads and samples the recipe without changing the line.
@@ -43,12 +43,14 @@ from scipy.constants import c
 if __package__:
     from .circuits_and_families import (
         MAGNET_CATEGORIES, _inventory, preparation_table,
-        main_field, main_order_error, remember_main_field, main_field_expression, _capture_field_expression)
+        main_field, main_order_error, remember_main_field, main_field_expression,
+        nominal_component_name, _capture_field_expression)
     from .knobs import _custom_layers, _has_additive_knob
 else:
     from circuits_and_families import (
         MAGNET_CATEGORIES, _inventory, preparation_table,
-        main_field, main_order_error, remember_main_field, main_field_expression, _capture_field_expression)
+        main_field, main_order_error, remember_main_field, main_field_expression,
+        nominal_component_name, _capture_field_expression)
     from knobs import _custom_layers, _has_additive_knob
 
 
@@ -400,6 +402,8 @@ def _resolve_misalignment_groups(selections, magnet_names, source='MAGNET_MISALI
     alignments = {name: {} for name in magnet_names}
     for index, (definition, names) in enumerate(selections):
         allowed = _SELECTION_KEYS | {'axes'}
+        if source == 'MAGNET_MISALIGNMENT_ERRORS':
+            allowed.add('relative_to')
         if source == 'MAGNETIC_CENTRE_ERRORS':
             allowed.add('reference_frame')
         _check_keys(definition, allowed, f'{source}[{index}]')
@@ -645,13 +649,14 @@ def _sample_fields(rng, parameters, group, region, magnet_bore_mapping):
     return fields
 
 
-def _assign_arc_girders(groups, quads, circumference):
-    """Each arc quad defines a support. A nearby sextupole shares that support."""
+def _arc_alignment_references(groups, quads, circumference):
+    """Identify the quadrupole of each arc assembly using the nearest magnet centres."""
+    references = {}
     centres = np.array([quad['centre'] for quad in quads])
     for magnet in groups:
         name = magnet['names'][0]
         if magnet['category'] == 'arc_quadrupole':
-            magnet['girder'] = name
+            references[name] = name
         if magnet['category'] != 'arc_sextupole':
             continue
         if not quads:
@@ -664,7 +669,8 @@ def _assign_arc_girders(groups, quads, circumference):
         half_lengths = ((quad['end'] - quad['s']) + (magnet['end'] - magnet['s'])) / 2
         if distance[nearest] - half_lengths > 4.5:
             raise ValueError(f'No neighbouring quadrupole for {name}')
-        magnet['girder'] = quad['names'][0]
+        references[name] = quad['names'][0]
+    return references
 
 
 def _sample_offsets(rng, parameters, truncation):
@@ -759,10 +765,10 @@ def _check_element_overrides(overrides, parents):
 
 def sample_errors(line, error_definitions, magnets_by_family, seed=12345, *,
                   magnet_bore_mapping=None, recipe_name='User error definitions'):
-    """Draw the recipe's errors for the selected magnets, girders and BPMs, leaving the line untouched.
+    """Draw the recipe's errors for the selected magnets and BPMs, leaving the line untouched.
 
-    One seeded stream draws girders first, magnets next and BPMs last. The returned dictionary
-    contains magnets, girders and bpm_samples with shifts in metres and rolls in radians.
+    One seeded stream draws any explicitly requested girders, then magnets and BPMs.
+    For an SSS the sextupole sample is its residual relative to the quadrupole.
     Alignment-only recipes need no field settings or reference radius.
     For aperture_2_clockwise entries, pass the magnet_bore_mapping prepared for this line.
     recipe_name labels the samples in the prepared line when the recipe has no SOURCE entry.
@@ -803,6 +809,16 @@ def sample_errors(line, error_definitions, magnets_by_family, seed=12345, *,
             selected.update(members)
 
     girder_defaults = error_definitions.get('GIRDER_MISALIGNMENT_ERRORS', {})
+    relative_sextupoles = set()
+    for entry, names in selections['MAGNET_MISALIGNMENT_ERRORS']:
+        if 'relative_to' not in entry:
+            continue
+        if entry['relative_to'] != 'arc_quadrupole' or any(
+                assignments.get(name, {}).get('category') != 'arc_sextupole' for name in names):
+            raise ValueError('Only arc_sextupole can use relative_to: arc_quadrupole')
+        if girder_defaults:
+            raise ValueError('SSS alignment already includes the support motion. Remove GIRDER_MISALIGNMENT_ERRORS.')
+        relative_sextupoles.update(names)
     bpm_defaults = error_definitions.get('BPM_READOUT_ERRORS', {})
     centre_defaults = centre_definitions if legacy_centres else {}
     overrides = error_definitions.get('ELEMENT_ERROR_OVERRIDES', {})
@@ -866,18 +882,23 @@ def sample_errors(line, error_definitions, magnets_by_family, seed=12345, *,
                 centre_parameters[name], patch.get('magnetic_centre', {}), alignment_scales)
 
     _classify(table, groups, assignments, need_arc_signs=need_arc_signs)
-    # Draw the support motion once per girder, before any individual magnet errors.
+    # Keep the physical association for survey placement even without independent girder errors.
     previous_magnets = previous.get('magnets', {})
     for group in groups:
         group['girder'] = previous_magnets.get(group['names'][0], {}).get('girder')
-    girder_records = {}
-    if girder_defaults:
+    references = {}
+    if relative_sextupoles or girder_defaults:
         # Excluded quadrupoles remain geometric references, without receiving errors.
         quad_names = [name for name, row in assignments.items() if row['category'] == 'arc_quadrupole']
         _, arc_quads = _inventory(line, element_names=quad_names, table=table)
-        _assign_arc_girders(groups, arc_quads, float(table.s[-1]))
+        members = groups if girder_defaults else [group_by_name[name] for name in relative_sextupoles]
+        references = _arc_alignment_references(members, arc_quads, float(table.s[-1]))
+
+    # Only recipes with an explicitly independent girder draw use this source.
+    girder_records = {}
+    if girder_defaults:
         for group in groups:
-            support = group['girder']
+            support = group['girder'] = references.get(group['names'][0])
             if support is None or support in girder_records:
                 continue
             patch = overrides.get(support, {}).get('girder_misalignment', {})
@@ -899,6 +920,8 @@ def sample_errors(line, error_definitions, magnets_by_family, seed=12345, *,
         record = dict(category=category, names=[name], girder=group['girder'],
                       arc_index=group['arc_index'], alignment=alignment, field_errors={},
                       main_order=group['order'], main_is_skew=group['main_is_skew'])
+        if name in relative_sextupoles:
+            record['relative_to'] = references[name]
         records[name] = record
 
         region = assignments.get(name, {}).get('region')
@@ -954,11 +977,13 @@ def sample_errors(line, error_definitions, magnets_by_family, seed=12345, *,
         assumptions=[
             'Static errors from supplied definitions; coil fields installed separately.',
             ('Field reference_frame is explicit; magnetic-centre shifts retain the inherited arc signs.'
-             if legacy_centres else 'Field and magnetic-centre reference_frame values are explicit.'),
+             if centre_defaults else 'Field coefficients use the reference frame of their prescription.'),
             'Independent magnets have independent errors; Xsuite slices use their parent.',
-            'Arc quad and nearest sextupole share girder translations and roll.',
+            ('SSS sextupoles follow the quadrupole placement plus their own relative errors.'
+             if relative_sextupoles else 'Arc quad and nearest sextupole share girder translations and roll.'),
             'Auxiliary arc/DS octupoles and decapoles use Other elt. tolerances.',
-            'BPM offsets are post-BBA relative to quadrupole magnetic centres.',
+            ('BPM offsets are post-BBA relative to quadrupole magnetic centres.' if centre_definitions
+             else 'BPM offsets are relative to quadrupole placement. Dipole field errors do not move the BPM.'),
             'No radiation/tapering, correction, or measurement noise applied.',
         ],
         selection_counts=selection_counts,
@@ -1055,10 +1080,8 @@ def _check_field_references(line, sampled_errors):
             raise ValueError(f'No saved nominal field for {name!r}; reload the nominal model before adding relative errors')
 
 
-STATIC_ERROR_FAMILY_SWITCHES = (
-    'on_error_alignment', 'on_error_girder', 'on_error_field', 'on_error_bpm',
-)
-ERROR_FAMILY_SWITCHES = (*STATIC_ERROR_FAMILY_SWITCHES, 'on_error_survey')
+STATIC_ERROR_FAMILY_SWITCHES = ('on_error_alignment', 'on_error_field', 'on_error_bpm')
+ERROR_FAMILY_SWITCHES = (*STATIC_ERROR_FAMILY_SWITCHES, 'on_error_girder', 'on_error_survey')
 
 
 def disable_error_families(line):
@@ -1090,7 +1113,7 @@ def _start_error_family(line, samples, switch):
         # A lattice saved before per-family installation stores its first recipe at the top level.
         metadata['installations'] = [{key: metadata[key] for key in recipe}]
     history = metadata['installations']
-    # The five installers receive the same sampled recipe. A fresh draw can use the same seed.
+    # The installers receive the same sampled recipe. A fresh draw can use the same seed.
     if any(entry is recipe for entry in history):
         return metadata
     history.append(recipe)
@@ -1144,14 +1167,16 @@ def _error_knob(line, name, initial=1.):
 
 
 def _add_alignment(line, name, attr, expression):
-    """Add an error to the existing transform, preserving its expression."""
+    """Add a placement error to the magnet body, preserving the design frame."""
+    if attr == 'rot_s_rad':
+        attr = 'rot_s_rad_no_frame'
     old = getattr(line.env.ref[name], attr)
     baseline = old._expr if old._expr is not None else old._get_value()
     setattr(line.env.ref[name], attr, baseline + expression)
 
 
 def install_magnet_misalignment_errors(line, sampled_errors):
-    """Install individual magnet translations and rolls from the sampled recipe."""
+    """Install magnet placement. Each SSS sextupole receives its quadrupole motion plus its residual."""
     metadata = _start_error_family(line, sampled_errors, 'on_error_alignment')
     recipe = sampled_errors['recipe']
     rows = deepcopy(sampled_errors.get('misalignment_error_summary', []))
@@ -1166,6 +1191,14 @@ def install_magnet_misalignment_errors(line, sampled_errors):
     alignment_factor = alignment_switch * env.ref['on_error_alignment_random']
     systematic_factor = alignment_switch * env.ref['on_error_alignment_systematic']
 
+    # A sextupole may precede its quadrupole in the line. Identify the pairs first.
+    sextupoles = {}
+    for name, record in sampled_errors['magnets'].items():
+        if 'relative_to' in record:
+            quad = record['relative_to']
+            metadata['magnets'][name]['relative_to'] = quad
+            sextupoles.setdefault(quad, []).append(name)
+
     for record in sampled_errors['magnets'].values():
         category = record['category']
         element_samples = record.get('element_errors', {})
@@ -1178,10 +1211,15 @@ def install_magnet_misalignment_errors(line, sampled_errors):
                 if value['systematic']:
                     expression += value['systematic'] * systematic_factor * category_switch
                 _add_alignment(line, name, attr, expression)
+                # Share only this placement term. The survey places the assembly separately.
+                for sextupole in sextupoles.get(name, ()):
+                    _add_alignment(line, sextupole, attr, expression)
 
 
 def install_girder_misalignment_errors(line, sampled_errors):
-    """Apply each sampled support displacement/roll to its associated magnets."""
+    """Apply a separate girder motion only when explicitly sampled for a non-SSS recipe."""
+    if not sampled_errors['girders']:
+        return
     metadata = _start_error_family(line, sampled_errors, 'on_error_girder')
     env = line.env
     girder_switch = env.ref['on_error_girder']
@@ -1353,12 +1391,10 @@ def _existing_relative_fields(line, name):
     # Preserve the input's actual native reference, including its normal/skew choice.
     array = line.ref[name].ksl if element.main_is_skew else line.ref[name].knl
     main_order = int(element.main_order)
-    nominal = _capture_field_expression(array[main_order], original)
     saved = line.metadata['nominal_fields'].get(name, {})
-    live = saved.get('live_component')
     key = f'{"ksl" if element.main_is_skew else "knl"}_{main_order}'
-    if live and key == saved['live_component_key']:
-        nominal = line.ref[live]
+    variable = nominal_component_name(saved, key)
+    nominal = line.ref[variable] if variable is not None else _capture_field_expression(array[main_order], original)
     contributions = []
     for absolute, relative in (('knl', 'knl_rel'), ('ksl', 'ksl_rel')):
         for order in range(max(len(getattr(element, absolute)), len(getattr(element, relative)))):
@@ -1918,11 +1954,18 @@ def install_magnetic_centre_errors(line, sampled_errors):
             _add_alignment(line, name, 'shift_y', dy)
 
 
+def _bpm_follows_quad_roll(metadata, parent):
+    """An arc BPM follows the quadrupole body roll unless a separate girder sets its roll."""
+    magnet = metadata.get('magnets', {}).get(parent, {})
+    return (magnet.get('category') == 'arc_quadrupole' and 'rot_s_rad' in magnet.get('alignment', {})
+            and not magnet.get('girder'))
+
+
 def install_bpm_readout_errors(line, sampled_errors):
     """Build BPM readout variables from the parent quadrupole's shifts and the sampled BPM residuals.
 
-    Install magnet, girder and magnetic-centre offsets first. BPM rotation follows the girder
-    roll plus its own residual. get_bpm_alignment() evaluates the resulting readout offsets.
+    Install the magnet offsets first. Arc BPMs follow the quadrupole's placement and roll.
+    get_bpm_alignment() evaluates the resulting readout offsets.
     """
     metadata = _start_error_family(line, sampled_errors, 'on_error_bpm')
     env = line.env
@@ -1938,7 +1981,9 @@ def install_bpm_readout_errors(line, sampled_errors):
         bpm_variables.setdefault(name, {})
         for attr, offset in offsets.items():
             variable = f'err_{name}_{attr}'
-            if attr == 'rot_s_rad':
+            if attr == 'rot_s_rad' and _bpm_follows_quad_roll(metadata, parent):
+                base = env.ref[parent].rot_s_rad_no_frame
+            elif attr == 'rot_s_rad':
                 support = metadata['magnets'][parent]['girder']
                 motion = f'err_{name}_girder_roll'
                 if motion not in env.vars:
@@ -1961,6 +2006,43 @@ def install_bpm_readout_errors(line, sampled_errors):
                 expression += offset['systematic'] * bpm_systematic * axis_switch
             env[variable] = expression
             bpm_variables[name][attr] = variable
+
+
+def install_static_errors(line, error_definitions, magnets_by_family, magnet_bore_mapping, *,
+                          errors_path, seed, survey_seed=None):
+    """Install the static error realization and optional survey for this line."""
+    saved = line.metadata.get('tuning_errors', {})
+    source = error_definitions.get('SOURCE', errors_path.name)
+    same_recipe = any(r['source'] == source and r['seed'] == seed
+                      for r in saved.get('installations', []))
+    if same_recipe and all(k in saved['knobs'] for k in STATIC_ERROR_FAMILY_SWITCHES):
+        if bool(saved.get('girders')) != bool(error_definitions.get('GIRDER_MISALIGNMENT_ERRORS')):
+            raise ValueError('The saved line uses a different support model. Reload the nominal lattice.')
+        print('Reusing the static errors saved with this line.')
+        if survey_seed is not None:
+            install_survey_misalignments(line, get_survey_seed(errors_path.parent, survey_seed))
+        return None, saved.get('field_error_summary', [])
+    sampled_errors = sample_errors(
+        line, error_definitions, magnets_by_family, seed=seed,
+        magnet_bore_mapping=magnet_bore_mapping, recipe_name=errors_path.name)
+
+    # The SSS placement uses only the magnet alignment switch.
+    install_magnet_misalignment_errors(line, sampled_errors)
+    if sampled_errors['girders']:
+        install_girder_misalignment_errors(line, sampled_errors)
+
+    # Field harmonics and magnetic-centre offsets.
+    field_error_summary = install_magnet_field_errors(line, sampled_errors)
+    install_magnetic_centre_errors(line, sampled_errors)
+
+    # Optional correlated placement from the survey. Activate with on_error_survey.
+    if survey_seed is not None:
+        survey_file = get_survey_seed(errors_path.parent, seed=survey_seed)
+        install_survey_misalignments(line, survey_file)
+
+    # Install BPM readout last to include the quadrupole and support offsets.
+    install_bpm_readout_errors(line, sampled_errors)
+    return sampled_errors, field_error_summary
 
 
 def install_errors(line, errors, magnets_by_family, seed=12345, *, magnet_bore_mapping=None):
@@ -2089,7 +2171,7 @@ class Placement:
 def _nominal_survey_geometry(line, elements, element0, theta0):
     """Return design survey frames and body chord centres, excluding existing alignment errors."""
     # A local bend roll can steer the reference trajectory.
-    active_errors = {key: 0. for key in STATIC_ERROR_FAMILY_SWITCHES
+    active_errors = {key: 0. for key in ERROR_FAMILY_SWITCHES
                      if key in line.vars and line[key] != 0.}
     with xt._temp_knobs(line, active_errors):
         survey = line.survey(element0=element0, theta0=theta0, include_element_frames=True)
@@ -2140,7 +2222,8 @@ def _survey_placements(line, placement, element0, theta0):
     values = {}
     for name in indices:
         parent = name.removeprefix('bpm_') if name in bpms else name
-        support = magnets.get(parent, {}).get('girder') or parent
+        magnet = magnets.get(parent, {})
+        support = magnet.get('relative_to') or magnet.get('girder') or parent
         if support not in elements:
             support = name
         if support not in supports:
@@ -2163,13 +2246,16 @@ def _connect_survey_bpms(line, elements, bpms, switch, metadata):
     monitors = metadata.setdefault('bpm_alignment_variables', {})
     relative_to_parent = metadata.setdefault('survey_bpm_relative_to_parent', {})
     for name, values in bpms.items():
-        parent = elements.get(name.removeprefix('bpm_'), {})
+        quad = name.removeprefix('bpm_')
+        parent = elements.get(quad, {})
         variables = monitors.setdefault(name, {})
         for axis in ('shift_x', 'shift_y', 'rot_s_rad'):
             variable = variables.get(axis, f'err_{name}_{axis}')
-            full = values['rot_s_rad_no_frame' if axis == 'rot_s_rad' else axis]
-            # The local BPM model inherits the quad translation and the independent girder roll.
-            relative = full if axis == 'rot_s_rad' else full - parent.get(axis, 0.)
+            attr = 'rot_s_rad_no_frame' if axis == 'rot_s_rad' else axis
+            full = values[attr]
+            # Subtract any survey motion already inherited through the quadrupole.
+            follows_parent = axis != 'rot_s_rad' or _bpm_follows_quad_roll(metadata, quad)
+            relative = full - parent.get(attr, 0.) if follows_parent else full
             if axis in variables:
                 old = line.ref[variable]
                 base = old._expr if old._expr is not None else old._get_value()
@@ -2183,13 +2269,20 @@ def _connect_survey_bpms(line, elements, bpms, switch, metadata):
 def install_survey_misalignments(line, seed_file, *, element0='ipa', theta0=None):
     """Install one tunnel survey with on_error_survey initially zero. Return its installation record.
 
-    The default reference is IPA with half theta_cross for the clockwise FCC collider.
+    At IPA the positron heading is half its crossing angle. The electron heading is
+    pi minus half its crossing angle.
     For another registration, supply the origin element and horizontal angle [rad].
-    Install on the unsliced line after defining any shared girders. The six survey
+    Install on the unsliced line after defining the shared supports. The six survey
     coordinates add to the existing small alignment errors. A new seed needs a fresh line.
     """
     if theta0 is None:
-        theta0 = float(line['theta_cross']) / 2
+        if 'theta_cross.p' in line.vars or 'theta_cross.e' in line.vars:
+            if line.particle_ref.q0 > 0:
+                theta0 = line['theta_cross.p'] / 2
+            else:
+                theta0 = np.pi - line['theta_cross.e'] / 2
+        else:
+            theta0 = line['theta_cross'] / 2
     seed_file = Path(seed_file)
     digest = sha256(seed_file.read_bytes()).hexdigest()
     metadata = line.metadata.get('tuning_errors', {})

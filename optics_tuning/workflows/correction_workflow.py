@@ -38,6 +38,7 @@ class MachineSnapshot:
     """
 
     knob_values: dict
+    error_fraction: float
     last_accepted_twiss: object
 
 
@@ -45,7 +46,7 @@ class FCCeeCorrection:
     """Own correction state and execution for a line prepared by 001.
 
     Construction builds seven fixed-response optimizers on the clean machine,
-    then starts the error and nonlinear ramps at zero. error_strengths gives
+    then starts the selected error families at zero. error_strengths gives
     each selected family's value at full ramp. Omitted families stay off.
     If no mapping is passed, the current family switch values are used.
     The optimizers, iteration limits, nominal knob values, reference and
@@ -224,7 +225,7 @@ class FCCeeCorrection:
     def iterative_error_increase_and_correction(self, *, target_error_fraction=1.,
                                     initial_increment=0.0125,
                                     min_increment=1e-5, max_increment=0.10):
-        """Increase errors/nonlinear strengths together, correcting each trial.
+        """Increase the selected error strengths and correct each trial.
 
         Restore rejected trials and halve the increment. Keep the latest accepted
         state. On failure, retain the last accepted machine and expose the
@@ -309,11 +310,6 @@ class FCCeeCorrection:
     def correction_failed(self):
         return self.failure_reason is not None
 
-    @property
-    def error_fraction(self):
-        """Fraction of the correction ramp, also applied to the nonlinear strengths."""
-        return float(self.line[self.nonlinear_switch])
-
     def scale_corrections(self, next_error_fraction):
         """Extrapolate deviations from nominal settings, without changing errors."""
         if not 0 <= next_error_fraction <= 1:
@@ -322,32 +318,25 @@ class FCCeeCorrection:
         if previous == 0 or previous == next_error_fraction:
             return
         ratio = next_error_fraction / previous
-        # Family chromaticity trims already scale through on_nonlinear.
-        chromaticity_knobs = self.line.metadata.get('correction_knobs', {}).get(
-            'chromaticity', {}).get('knobs', [])
-        knobs = [name for name in self.correction_knobs if name not in chromaticity_knobs]
+        knobs = self.correction_knobs
         nominal = np.array([self.nominal_knob_values[name] for name in knobs])
         current = np.array(self.line.get(knobs))
         self.line.set(knobs, nominal + ratio * (current - nominal))
 
-    @property
-    def nonlinear_switch(self):
-        """Name of the installed nonlinear ramp on the correction line."""
-        return self.line.metadata.get('correction_knobs', {}).get('switches', {}).get('nonlinear', 'on_nonlinear')
-
     def set_error_fraction(self, fraction):
-        """Scale each error family from zero to its study value, and ramp the nonlinear strengths."""
+        """Set each error family to the requested fraction of its study value."""
         if not 0 <= fraction <= 1:
             raise ValueError('Error fraction must be in [0, 1]')
         for name, full_strength in self.error_strengths.items():
             self.line[name] = fraction * full_strength
-        self.line[self.nonlinear_switch] = fraction
+        self.error_fraction = fraction
 
     def snapshot(self):
         """Capture every control that an error-increase trial can change, without tracking."""
         values = self.line.vars.val
         return MachineSnapshot(
             knob_values={name: float(values[name]) for name in self.control_names},
+            error_fraction=self.error_fraction,
             last_accepted_twiss=self.last_accepted_twiss,
         )
 
@@ -358,6 +347,7 @@ class FCCeeCorrection:
             name: value for name, value in snapshot.knob_values.items()
             if values[name] != value
         })
+        self.error_fraction = snapshot.error_fraction
         self.last_accepted_twiss = snapshot.last_accepted_twiss
 
     def log_iteration(self, iteration, tw):
@@ -414,7 +404,7 @@ class FCCeeCorrection:
                     raise ValueError(f'Conflicting nominal values for {vary.name}')
                 self.nominal_knob_values[vary.name] = nominal
         self.correction_knobs = list(self.nominal_knob_values)
-        self.control_names = self.correction_knobs + list(self.error_strengths) + [self.nonlinear_switch]
+        self.control_names = self.correction_knobs + list(self.error_strengths)
 
 
 def nominal_family_settings(circuits):
@@ -461,12 +451,11 @@ def ideal_knob_settings(line):
     """Disable study corrections and recover the prepared working point for performance scans."""
     circuits = line.metadata['correction_knobs']
     switches = circuits.get('switches', {})
-    settings = {name: 0. for name in switches.values() if name is not None and name in line.vars}
+    # An older prepared line can also record a switch for its nominal magnet excitations.
+    settings = {name: 0. for group, name in switches.items()
+                if group != 'nonlinear' and name is not None and name in line.vars}
     settings.update({name: 0. for name in ERROR_FAMILY_SWITCHES if name in line.vars})
     settings.update(_zero_local_trims(circuits, switchless_only=True))
-    nonlinear = switches.get('nonlinear', 'on_nonlinear')
-    if nonlinear in line.vars:
-        settings[nonlinear] = 1.
     settings.update(nominal_family_settings(circuits))
     return settings
 
@@ -474,7 +463,7 @@ def ideal_knob_settings(line):
 def prepare_reference(line, *, delta_chrom=2e-4, steps_R_matrix=None):
     """Return the clean chromatic Twiss and preserve the study's error family settings.
 
-    Reset correction trims and use nominal nonlinear strengths. Error families
+    Reset correction trims to the prepared working point. Error families
     are disabled for this Twiss, then restored for the caller.
     """
     if steps_R_matrix is None:
@@ -485,7 +474,6 @@ def prepare_reference(line, *, delta_chrom=2e-4, steps_R_matrix=None):
     ip_switch = circuits.get('switches', {}).get('ip_setpoints')
     if ip_switch is not None:
         line[ip_switch] = 0.
-    line[circuits.get('switches', {}).get('nonlinear', 'on_nonlinear')] = 1.0
     line.set(nominal_family_settings(circuits))
     strengths = {name: float(line[name]) for name in ERROR_FAMILY_SWITCHES if name in line.vars}
     disable_error_families(line)
@@ -496,58 +484,3 @@ def prepare_reference(line, *, delta_chrom=2e-4, steps_R_matrix=None):
             delta_chrom=delta_chrom, steps_R_matrix=steps_R_matrix.copy())
     finally:
         line.vars.update(strengths)
-
-
-def install_nonlinear_switch(line):
-    """Attach on_nonlinear to magnetic strengths of sextupole order and higher.
-
-    Preserve existing expressions and scale relative errors only when they do
-    not already follow a ramped main strength. Record and return the affected
-    magnet names. Call once, before installing nonlinear correction trims.
-    """
-    line['on_nonlinear'] = 1.0
-    controlled = []
-    magnet_types = (
-        xt.Bend,
-        xt.RBend,
-        xt.Quadrupole,
-        xt.Sextupole,
-        xt.Octupole,
-        xt.Multipole,
-    )
-    for name in dict.fromkeys(line.element_names):
-        element = line.element_dict[name]
-        if not isinstance(element, magnet_types):
-            continue
-        main_is_nonlinear = isinstance(element, (xt.Sextupole, xt.Octupole)) or (
-            isinstance(element, xt.Multipole) and element.main_order >= 2
-        )
-        changed = False
-        # Preserve existing family expressions, including currently zero ones.
-        for field in ('k2', 'k2s', 'k3', 'k3s'):
-            if hasattr(element, field):
-                strength = getattr(line.ref[name], field)
-                strength *= line.ref['on_nonlinear']
-                setattr(line.ref[name], field, strength)
-                changed = True
-        fields = ['knl', 'ksl']
-        # Relative errors in sextupoles/octupoles/etc. already follow their
-        # ramped main strength. Multiplying these again would give a squared
-        # ramp. Relative nonlinear errors in dipoles/quads need the knob here.
-        if not main_is_nonlinear:
-            fields += ['knl_rel', 'ksl_rel']
-        for field in fields:
-            if not hasattr(element, field):
-                continue
-            for order in range(2, len(getattr(element, field))):
-                ref = getattr(line.ref[name], field)[order]
-                if getattr(element, field)[order] != 0 or ref._expr is not None:
-                    getattr(line.ref[name], field)[order] *= line.ref['on_nonlinear']
-                    changed = True
-        if changed:
-            controlled.append(name)
-
-    circuits = line.metadata.setdefault('correction_knobs', {})
-    circuits['nonlinear_magnets'] = controlled
-    circuits.setdefault('switches', {})['nonlinear'] = 'on_nonlinear'
-    return controlled

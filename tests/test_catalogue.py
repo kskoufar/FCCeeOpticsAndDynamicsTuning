@@ -24,17 +24,17 @@ from lattice_io import read_yaml, write_yaml
 @pytest.fixture
 def catalogue():
     path = (Path(__file__).resolve().parents[1] / 'model_definitions'
-            / 'LCC_107.0.3' / 'z' / 'circuits' / 'fccee_z_circuits.yaml')
+            / 'LCC_108.4.0' / 'z' / 'circuits' / 'fccee_z_circuits_beam_1.yaml')
     return read_yaml(path)
 
 
 def test_catalogue_records_the_checked_source_and_names(catalogue):
     assert catalogue['source']['repository'] == lattice_io.CIRCUIT_REPOSITORY
-    assert catalogue['source']['file'] == 'LCC_107/FCC_Magnet_Report_z.xlsx'
+    assert catalogue['source']['file'] == 'LCC_108/FCC_Magnet_Report_z_beam_1.xlsx'
     assert re.fullmatch('[a-f0-9]{64}', catalogue['source']['sha256'])
-    assert 'qf2a.0' in catalogue['families']['QF2A']
-    assert {'qf2a.0', 'qf3a.0'} <= set(catalogue['circuits']['CIRCUIT_ipa_ipb_l_qf'])
-    assert 'qf2a.0' in catalogue['regions']['DS1R']
+    assert 'qf2a.0.p' in catalogue['families']['QF2A']
+    assert {'qf2a.0.p', 'qf2a.1.p'} <= set(catalogue['circuits']['CIRCUIT_ipa_ipb_l_qf'])
+    assert 'qf2a.0.p' in catalogue['regions']['DS1R']
     assert not {'OCT0L', 'OCT0R'} & catalogue['families'].keys()
 
 
@@ -73,10 +73,10 @@ def report_bytes():
 
 
 def test_failed_conversion_preserves_local_circuits(circuits_folder, monkeypatch, report_bytes):
-    path = circuits_folder / 'fccee_w_circuits.yaml'
+    path = circuits_folder / 'fccee_w_circuits_beam_1.yaml'
     write_yaml(path, {'families': {'USER_CHOICE': ['local_quad']}})
     original = path.read_bytes()
-    workbook = circuits_folder / 'FCC_Magnet_Report_w.xlsx'
+    workbook = circuits_folder / 'FCC_Magnet_Report_w_beam_1.xlsx'
     workbook.write_bytes(report_bytes)
     monkeypatch.setattr(circuits_preparation, 'urlopen', lambda *a, **kw: BytesIO(b'invalid workbook'))
     with pytest.raises(BadZipFile):
@@ -88,11 +88,11 @@ def test_failed_conversion_preserves_local_circuits(circuits_folder, monkeypatch
 @pytest.mark.parametrize('cached_report', ['missing', 'matching', 'other_revision'])
 def test_missing_circuits_yaml_converts_the_selected_report(
         circuits_folder, monkeypatch, report_bytes, cached_report):
-    report_path = circuits_folder / 'FCC_Magnet_Report_w.xlsx'
+    report_path = circuits_folder / 'FCC_Magnet_Report_w_beam_1.xlsx'
     if cached_report == 'matching':
         report_path.write_bytes(b'previous local copy')
     elif cached_report == 'other_revision':
-        (circuits_folder / 'old-commit_FCC_Magnet_Report_w.xlsx').write_bytes(b'old report')
+        (circuits_folder / 'old-commit_FCC_Magnet_Report_w_beam_1.xlsx').write_bytes(b'old report')
     downloads = []
 
     def download(url, timeout):
@@ -100,11 +100,11 @@ def test_missing_circuits_yaml_converts_the_selected_report(
         return BytesIO(report_bytes)
 
     monkeypatch.setattr(circuits_preparation, 'urlopen', download)
-    path = circuits_folder / 'fccee_w_circuits.yaml'
+    path = circuits_folder / 'fccee_w_circuits_beam_1.yaml'
     assert circuits_preparation.get_circuits('LCC_999.1.2', 'w') == path
     data = read_yaml(path)
     assert data['source'] == dict(repository=lattice_io.CIRCUIT_REPOSITORY, ref='main',
-                                  file='LCC_999/FCC_Magnet_Report_w.xlsx', sha256=sha256(report_bytes).hexdigest())
+                                  file='LCC_999/FCC_Magnet_Report_w_beam_1.xlsx', sha256=sha256(report_bytes).hexdigest())
     assert data['families'] == {'B': ['b.0'], 'QF2A': ['qf2a.0'], 'SF1A': ['sf1a.0'],
                                 'Q_IND': ['q_ind.0'], 'OCT': ['oct.0']}
     assert data['circuits']['CIRCUIT_ipa_ipb_l_qf'] == ['qf2a.0']
@@ -113,7 +113,7 @@ def test_missing_circuits_yaml_converts_the_selected_report(
                                'INS1': ['q_ind.0', 'oct.0']}
     assert data['individually_powered'] == ['q_ind.0']
     assert report_path.read_bytes() == report_bytes
-    expected_url = 'https://raw.githubusercontent.com/skostogl/fcc-ee-magnet-catalogue/main/LCC_999/FCC_Magnet_Report_w.xlsx'
+    expected_url = 'https://raw.githubusercontent.com/skostogl/fcc-ee-magnet-catalogue/main/LCC_999/FCC_Magnet_Report_w_beam_1.xlsx'
     assert downloads == [(expected_url, 30)]
 
 
@@ -122,21 +122,23 @@ def test_catalogue_memberships_reconcile_without_inventing_circuits(catalogue):
     region_members = [name for members in catalogue['regions'].values() for name in members]
     circuit_members = [name for members in catalogue['circuits'].values() for name in members]
     individual = set(catalogue['individually_powered'])
-    assert len(catalogue['families']) == 339
+    assert len(catalogue['families']) == 345
     assert len(catalogue['circuits']) == 104
-    assert len(family_members) == len(set(family_members)) == 11477
-    assert len(region_members) == len(set(region_members)) == 11477
+    assert len(family_members) == len(set(family_members)) == 12109
+    assert len(region_members) == len(set(region_members)) == 12109
     assert set(region_members) == set(family_members)
-    assert len(circuit_members) == len(set(circuit_members)) == 10465
-    assert len(individual) == 928
+    assert len(circuit_members) == len(set(circuit_members)) == 10664
+    assert len(catalogue['individually_powered']) == len(individual) == 1329
+    assert len(catalogue['families']['SSXT']) == 104
+    assert set(catalogue['families']['SSXT']) <= individual
     assert set(circuit_members).isdisjoint(individual)
     remaining = set(family_members) - set(circuit_members) - individual
-    assert len(remaining) == 84  # Higher multipoles have no supplied circuit assignment.
+    assert len(remaining) == 116  # Higher multipoles have no supplied circuit assignment.
     assert all(name.startswith(('oc', 'dec')) for name in remaining)
 
 
 def test_refresh_replaces_the_old_catalogue(circuits_folder, monkeypatch, report_bytes):
-    path = circuits_folder / 'fccee_w_circuits.yaml'
+    path = circuits_folder / 'fccee_w_circuits_beam_1.yaml'
     pattern = r'^CIRCUIT_(ip[a-z]+_ip[a-z]+)_'
     write_yaml(path, dict(source={'commit': 'old-revision'}, location_pattern=pattern,
                          families={'OLD': ['old']}))
@@ -167,14 +169,42 @@ def test_explicit_model_tag_and_top_mode(monkeypatch, tmp_path, report_bytes):
 
     monkeypatch.setattr(circuits_preparation, 'urlopen', download)
     path = circuits_preparation.get_circuits(model, 'tt', ref=model)
-    assert path == tmp_path / model / 'tt' / 'circuits' / 'fccee_tt_circuits.yaml'
+    assert path == tmp_path / model / 'tt' / 'circuits' / 'fccee_tt_circuits_beam_1.yaml'
     assert urls == ['https://raw.githubusercontent.com/skostogl/fcc-ee-magnet-catalogue/'
-                    'dev_999_1_2/LCC_999/FCC_Magnet_Report_t.xlsx']
+                    'dev_999_1_2/LCC_999/FCC_Magnet_Report_t_beam_1.xlsx']
     assert read_yaml(path)['source']['ref'] == model
 
 
+@pytest.mark.parametrize('mode', ['z', 't'])
+def test_108_caches_a_separate_workbook_and_yaml_for_each_beam(monkeypatch, tmp_path, report_bytes, mode):
+    monkeypatch.setattr(lattice_io, 'MODEL_DEFINITIONS_ROOT', tmp_path)
+    downloads = []
+
+    def download(repository, filename, ref):
+        downloads.append((filename, ref))
+        return report_bytes
+
+    monkeypatch.setattr(circuits_preparation, '_download_workbook', download)
+    model = 'LCC_108.4.0'
+    folder = tmp_path / model / mode / 'circuits'
+    for beam, number in [('p', 1), ('e', 2)]:
+        name = f'FCC_Magnet_Report_{mode}_beam_{number}.xlsx'
+        path = circuits_preparation.get_circuits(model, mode, beam)
+        assert path == circuits_preparation.circuit_catalogue_path(model, mode, beam)
+        assert path == folder / f'fccee_{mode}_circuits_beam_{number}.yaml'
+        assert downloads[-1] == (f'LCC_108/{name}', 'main')
+        assert read_yaml(path)['source']['file'] == f'LCC_108/{name}'
+        assert (folder / name).read_bytes() == report_bytes
+    assert len(list(folder.glob('*.yaml'))) == len(list(folder.glob('*.xlsx'))) == 2
+
+
+def test_circuit_lookup_rejects_an_unknown_beam():
+    with pytest.raises(ValueError, match="Select beam"):
+        circuits_preparation.circuit_catalogue_path('LCC_108.4.0', 'z', 'beam_3')
+
+
 def test_removed_workbook_is_downloaded_from_its_last_revision(circuits_folder, monkeypatch, report_bytes):
-    filename = 'LCC_999/FCC_Magnet_Report_w.xlsx'
+    filename = 'LCC_999/FCC_Magnet_Report_w_beam_1.xlsx'
     revision = 'a' * 40
     raw = 'https://raw.githubusercontent.com/skostogl/fcc-ee-magnet-catalogue'
     history = 'https://api.github.com/repos/skostogl/fcc-ee-magnet-catalogue/commits'
@@ -195,7 +225,7 @@ def test_removed_workbook_is_downloaded_from_its_last_revision(circuits_folder, 
     assert catalogue['source'] == dict(repository=lattice_io.CIRCUIT_REPOSITORY, ref=revision,
                                        file=filename, sha256=sha256(report_bytes).hexdigest())
     assert catalogue['families']['QF2A'] == ['qf2a.0']
-    assert (circuits_folder / 'FCC_Magnet_Report_w.xlsx').read_bytes() == report_bytes
+    assert (circuits_folder / 'FCC_Magnet_Report_w_beam_1.xlsx').read_bytes() == report_bytes
 
 
 @pytest.mark.parametrize('ref, code, expected_error', [
@@ -205,8 +235,8 @@ def test_removed_workbook_is_downloaded_from_its_last_revision(circuits_folder, 
     ('LCC_999.1.2', 404, HTTPError),
 ])
 def test_failed_download_preserves_cached_files(circuits_folder, monkeypatch, ref, code, expected_error):
-    workbook = circuits_folder / 'FCC_Magnet_Report_w.xlsx'
-    catalogue = circuits_folder / 'fccee_w_circuits.yaml'
+    workbook = circuits_folder / 'FCC_Magnet_Report_w_beam_1.xlsx'
+    catalogue = circuits_folder / 'fccee_w_circuits_beam_1.yaml'
     workbook.write_bytes(b'previous workbook')
     catalogue.write_bytes(b'previous catalogue')
     requests = []
@@ -220,10 +250,10 @@ def test_failed_download_preserves_cached_files(circuits_folder, monkeypatch, re
     monkeypatch.setattr(circuits_preparation, 'urlopen', download)
     with pytest.raises(expected_error) as error:
         circuits_preparation.get_circuits('LCC_999.1.2', 'w', ref=ref)
-    assert requests[0].endswith(f'/{ref or "main"}/LCC_999/FCC_Magnet_Report_w.xlsx')
+    assert requests[0].endswith(f'/{ref or "main"}/LCC_999/FCC_Magnet_Report_w_beam_1.xlsx')
     if expected_error is FileNotFoundError:
         assert len(requests) == 2 and requests[1].startswith('https://api.github.com/')
-        assert 'FCC_Magnet_Report_w.xlsx' in str(error.value)
+        assert 'FCC_Magnet_Report_w_beam_1.xlsx' in str(error.value)
     else:
         assert len(requests) == 1 and error.value.code == code
     assert workbook.read_bytes() == b'previous workbook'
@@ -269,7 +299,7 @@ def test_error_component_names_distinguish_random_and_systematic(catalogue):
 
 
 def test_zero_multipole_preserves_catalogue_membership_without_a_category(model_input, error_families):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     line.env.new('idle', xt.Multipole, knl=[0.])
     line = line.env.new_line(components=list(line.element_names) + ['idle'])
     mapping = mapping_for(line, model_input,
@@ -281,7 +311,7 @@ def test_zero_multipole_preserves_catalogue_membership_without_a_category(model_
 
 
 def test_mapping_retains_one_family_across_multiple_circuits_and_regions(model_input, error_families):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     families = deepcopy(error_families)
     families['QF2A'] += families.pop('QD1A')
     circuits = {'CIRCUIT_ipa_ipb_l_qf': ['qf2a.0'],
@@ -296,13 +326,13 @@ def test_mapping_retains_one_family_across_multiple_circuits_and_regions(model_i
 
 
 def test_mapping_uses_configured_boundaries_and_preserves_catalogue_region(model_input):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     names = list(line.element_names)
     names.remove('qf2a.0')
     names.insert(names.index('end_ds_start_straight_ipb') + 1, 'qf2a.0')
     moved = line.env.new_line(components=names)
     path = model_input.parent.parent / 'circuits'
-    catalogue = read_yaml(path / 'fccee_z_circuits.yaml')
+    catalogue = read_yaml(path / 'fccee_z_circuits_beam_1.yaml')
     catalogue['regions'] = {'INS2': ['qf2a.0']}
     sections = circuits_preparation.build_sections(moved)
     # A different model may name its straights differently.
@@ -325,7 +355,7 @@ def test_mapping_uses_configured_boundaries_and_preserves_catalogue_region(model
 @pytest.mark.parametrize('gap', [1., 2200.], ids=['near-crab', 'crab-beyond-2000m'])
 def test_mapping_distinguishes_ip_fd_and_cs_within_one_catalogue_region(
         model_input, error_families, side, gap):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     env = line.env
     env.new('ipa', xt.Marker)
     env.new('ir_drift', xt.Drift, length=1.)
@@ -368,25 +398,21 @@ def test_mapping_distinguishes_ip_fd_and_cs_within_one_catalogue_region(
 
 @pytest.mark.parametrize('groups', ['families', 'circuits', 'regions'])
 def test_mapping_reports_ambiguous_catalogue_memberships(model_input, groups):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+    line = xt.load(model_input, with_progress=False)['z_p']
     duplicates = {'group1': ['qf2a.0'], 'group2': ['qf2a.0']}
     with pytest.raises(ValueError, match='Overlapping catalogue membership for qf2a.0'):
         mapping_for(line, model_input, **{groups: duplicates})
 
 
-def test_mapping_is_read_only_and_prints_a_review_summary(model_input, capsys):
-    line = xt.load(model_input, with_progress=False)['fccee_p_ring']
+def test_mapping_is_read_only_and_keeps_family_details(model_input):
+    line = xt.load(model_input, with_progress=False)['z_p']
     before = line.to_dict()
     # Model grouping is available even when there is no error recipe.
     for name in ('original_errors.yaml', 'fccee_z_errors.yaml'):
         (model_input.parent.parent / 'errors' / name).unlink()
     mapping = mapping_for(line, model_input, regions={'ARC12': ['qf2a.0']})
-    circuits_preparation.print_magnets_by_family(mapping)
-    output = capsys.readouterr().out
-    assert 'Family' in output and 'Circuit' in output and 'Error category' in output
-    assert 'Region' in output and 'Location' not in output
-    assert 'Sextupole type' not in output and 'Elements' in output
     assert all(set(row) == {'circuit', 'region', 'category', 'elements'}
                for rows in mapping.values() for row in rows)
-    assert 'QF2A' in output and 'ARC12' in output and 'arc_quadrupole' in output
+    assert any(row['region'] == 'ARC12' and row['category'] == 'arc_quadrupole'
+               and 'qf2a.0' in row['elements'] for row in mapping['QF2A'])
     np.testing.assert_equal(line.to_dict(), before)

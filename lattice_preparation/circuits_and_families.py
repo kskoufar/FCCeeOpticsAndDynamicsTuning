@@ -31,13 +31,29 @@ def _download_workbook(repository, filename, ref):
         return response.read()
 
 
-def get_circuits(model, mode, *, ref=None):
-    """Download the model's workbook from main or its history. An explicit ref selects only that revision."""
-    catalogue_folder = model.split('.')[0]
+def _catalogue_files(model, mode, beam):
+    """Return the published workbook name and the matching local YAML path."""
+    catalogue_folder = model.removeprefix('dev/').split('.')[0]
     if model.startswith('dev_'):
         catalogue_folder = 'LCC_' + model.split('_')[1]  # The catalogue uses one folder per lattice series.
     report_mode = 't' if mode == 'tt' else mode
-    filename = f'{catalogue_folder}/FCC_Magnet_Report_{report_mode}.xlsx'
+    if beam not in ('p', 'e'):
+        raise ValueError("Select beam 'p' (positrons) or 'e' (electrons)")
+    suffix = '_beam_1' if beam == 'p' else '_beam_2'
+    filename = f'{catalogue_folder}/FCC_Magnet_Report_{report_mode}{suffix}.xlsx'
+    path = local_definition_path(model, mode, 'circuits')
+    return filename, path.with_stem(path.stem + suffix)
+
+
+def circuit_catalogue_path(model, mode, beam='p'):
+    """Locate the converted circuit YAML for this lattice, energy and beam."""
+    _, path = _catalogue_files(model, mode, beam)
+    return path
+
+
+def get_circuits(model, mode, beam='p', *, ref=None):
+    """Download the selected beam's workbook and return its converted local YAML path."""
+    filename, path = _catalogue_files(model, mode, beam)
     repository = CIRCUIT_REPOSITORY.removeprefix('https://github.com/')
     selected_ref = ref if ref is not None else 'main'
     try:
@@ -55,7 +71,6 @@ def get_circuits(model, mode, *, ref=None):
         contents = _download_workbook(repository, filename, selected_ref)
 
     source = dict(repository=CIRCUIT_REPOSITORY, ref=selected_ref, file=filename)
-    path = local_definition_path(model, mode, 'circuits')
     folder = path.parent
 
     # Finish the download and conversion before replacing the local copies.
@@ -143,9 +158,11 @@ def main_order_error(name):
         '0=dipole, 1=quadrupole, 2=sextupole, 3=octupole, 4=decapole, ...')
 
 
-def nonlinear_switch_name(line):
-    """Name of the nonlinear master on this line, including older saved models."""
-    return line.metadata.get('correction_knobs', {}).get('switches', {}).get('nonlinear', 'on_nonlinear')
+def nominal_component_name(record, key):
+    """Return the saved clean excitation variable for one Multipole coefficient."""
+    if key == record.get('live_component_key'):  # Earlier prepared lines stored a separate live excitation.
+        return record['live_component']
+    return record.get('components', {}).get(key)
 
 
 def main_field(line, name, declared=None, require_order=False):
@@ -193,8 +210,8 @@ def main_field(line, name, declared=None, require_order=False):
             order = active.pop()
         # A prepared multipole can have errors in these same arrays. Use its saved clean components.
         if saved:
-            normal_name = saved['components'].get(f'knl_{order}')
-            skew_name = saved['components'].get(f'ksl_{order}')
+            normal_name = nominal_component_name(saved, f'knl_{order}')
+            skew_name = nominal_component_name(saved, f'ksl_{order}')
             normal = float(line[normal_name]) if normal_name is not None else 0.
             skew = float(line[skew_name]) if skew_name is not None else 0.
         else:
@@ -208,11 +225,6 @@ def main_field(line, name, declared=None, require_order=False):
         integrated = True
         if saved:
             key = f'{"ksl" if is_skew else "knl"}_{order}'
-            if saved.get('live_component') and key == saved.get('live_component_key'):
-                strength = float(line[saved['live_component']])
-            elif (order >= 2 and not saved['nonlinear_scaled']
-                    and name in line.metadata.get('correction_knobs', {}).get('nonlinear_magnets', [])):
-                strength *= float(line[nonlinear_switch_name(line)])
     elif order is not None:
         component = f'k{order}' + ('s' if is_skew else '')
         strength = getattr(element, component)
@@ -251,32 +263,11 @@ def _capture_field_expression(expression, original_fields):
     return deepcopy(expression, memo)
 
 
-def _remember_live_component(line, record, field):
-    """Expose the clean nonlinear Multipole excitation that live relative harmonics share."""
-    if field is None or field['order'] < 2:
-        return
-    key = f'{"ksl" if field["is_skew"] else "knl"}_{field["order"]}'
-    if key in record['components']:
-        nominal = record['components'][key]
-        live = f'live_{nominal}'
-        line[live] = line.ref[nominal]
-        record.update(live_component=live, live_component_key=key)
-
-
 def remember_main_field(line, name, declared=None):
     """Keep nominal fields before their first error. References survive JSON reload."""
     saved = line.metadata.get('nominal_fields', {})
     if name in saved:
-        record = saved[name]
-        # Older error-only files have the clean coefficients but lack the shared live excitation.
-        if ('components' in record and 'live_component' not in record
-                and name not in line.metadata.get('correction_knobs', {}).get('nonlinear_magnets', ())):
-            field = main_field(line, name, declared)
-            if field and field['order'] >= 2:
-                record = record.copy()
-                _remember_live_component(line, record, field)
-                line.metadata['nominal_fields'] = {**saved, name: record}
-        return record
+        return saved[name]
     # Older prepared files cannot supply a lost nominal reference reliably.
     previous = line.metadata.get('tuning_errors', {}).get('field_error_summary', [])
     if any(row['element_name'] == name and row['status'] == 'applied' for row in previous):
@@ -293,8 +284,7 @@ def remember_main_field(line, name, declared=None):
             for order, value in enumerate(getattr(element, array)):
                 ref = getattr(line.ref[name], array)[order]
                 original[ref] = ref._expr if ref._expr is not None else float(value)
-        record.update(components={}, initial_components={}, nonlinear_scaled=(
-            name in line.metadata.get('correction_knobs', {}).get('nonlinear_magnets', [])))
+        record.update(components={}, initial_components={})
         for array in ('knl', 'ksl'):
             for order, value in enumerate(getattr(element, array)):
                 ref = getattr(line.ref[name], array)[order]
@@ -305,7 +295,6 @@ def remember_main_field(line, name, declared=None):
                 line[variable] = _capture_field_expression(original[ref], original)
                 record['components'][key] = variable
                 record['initial_components'][key] = float(value)
-        _remember_live_component(line, record, field)
     line.metadata.setdefault('nominal_fields', {})[name] = record
     return record
 
@@ -317,14 +306,8 @@ def main_field_expression(line, name):
     if type(element).__name__ == 'Multipole':
         saved = line.metadata['nominal_fields'][name]
         key = f'{"ksl" if field["is_skew"] else "knl"}_{field["order"]}'
-        if saved.get('live_component') and key == saved.get('live_component_key'):
-            return line.ref[saved['live_component']]
-        variable = saved['components'].get(key)
-        expression = line.ref[variable] if variable is not None else 0.
-        if (field['order'] >= 2 and not saved['nonlinear_scaled']
-                and name in line.metadata.get('correction_knobs', {}).get('nonlinear_magnets', [])):
-            expression = expression * line.ref[nonlinear_switch_name(line)]
-        return expression
+        variable = nominal_component_name(saved, key)
+        return line.ref[variable] if variable is not None else 0.
     component = f'k{field["order"]}' + ('s' if field['is_skew'] else '')
     if getattr(element, component) == 'from_h':
         component = 'h'
@@ -435,7 +418,7 @@ def build_sections(line):
     """Return STRAIGHT_BOUNDARIES and COLLISION_POINTS from the line's markers.
 
     Each straight runs between end_ds_start_straight_<name> and end_straight_start_ds_<name>.
-    A matching IP marker identifies a collision point.
+    In 108 the boundary markers end in .p or .e. The IP marker has no beam suffix.
     """
     table = line.get_table()
     markers = {name for name, kind in zip(table.env_name, table.element_type)
@@ -447,18 +430,30 @@ def build_sections(line):
     if not starts or starts.keys() != ends.keys():
         raise ValueError('Expected paired FCC-ee straight-boundary markers; define sections for this lattice')
 
-    boundaries = {name: [starts[name], ends[name]] for name in sorted(starts)}
+    boundaries = {}
+    for name in sorted(starts):
+        section = name.removesuffix('.p').removesuffix('.e')
+        boundaries[section] = [starts[name], ends[name]]
     collision_points = [name for name in boundaries if name in markers]
     return dict(STRAIGHT_BOUNDARIES=boundaries, COLLISION_POINTS=collision_points)
 
 
-def build_magnet_bore_mapping(line, beam_name, magnet_bore_definitions):
-    """Return beam_name, beam_direction and magnets indexed by name, or None for an undefined beam."""
-    if magnet_bore_definitions is None or beam_name not in magnet_bore_definitions['BEAM_APERTURES']:
+def build_magnet_bore_mapping(line, beam_name, magnet_bore_definitions, *, mode=None, beam=None):
+    """Map magnets to bores, or return None if this beam has no definitions.
+
+    A locally named line can use the bore definitions for its mode and beam.
+    """
+    if magnet_bore_definitions is None:
         return None
-    direction = magnet_bore_definitions['BEAM_DIRECTIONS'][beam_name]
-    magnets = build_aperture_mapping(line, beam_name, magnet_bore_definitions)
-    return dict(beam_name=beam_name, beam_direction=direction, magnets=magnets)
+    names = [beam_name]
+    if mode is not None and beam is not None:
+        names.append(f'{mode}_{beam}')
+    for name in names:
+        if name in magnet_bore_definitions['BEAM_APERTURES']:
+            direction = magnet_bore_definitions['BEAM_DIRECTIONS'][name]
+            magnets = build_aperture_mapping(line, name, magnet_bore_definitions)
+            return dict(beam_name=name, beam_direction=direction, magnets=magnets)
+    return None
 
 
 def build_aperture_mapping(line, beam_name, magnet_bore_definitions):
@@ -603,14 +598,3 @@ def group_magnets_by_family(line, catalogue, sections):
             rows[key]['elements'].append(name)
         mapping[family] = list(rows.values())
     return mapping
-
-
-def print_magnets_by_family(magnets_by_family):
-    """Print one review row per Family/circuit/region/category combination."""
-    print(f'{"Family":<16} {"Circuit":<37} {"Region":<15} {"Error category":<24} '
-          f'{"Elements":>8}')
-    for family, rows in sorted(magnets_by_family.items(), key=lambda item: item[0] or ''):
-        for row in rows:
-            print(f'{family or "-":<16} {row["circuit"] or "-":<37} '
-                  f'{row["region"] or "-":<15} {row["category"] or "-":<24} '
-                  f'{len(row["elements"]):>8}')

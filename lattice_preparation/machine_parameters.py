@@ -44,11 +44,14 @@ def get_machine_parameters(line, twiss, model, mode, beam_beam, *, collision_ips
     With inputs=None, read the model's machine-parameter YAML, generating it if missing.
     To try custom settings in memory, pass inputs={'mode_dict': {mode: point}}, where point
     contains the full operating point for that mode. The beam energy comes from the line.
-    Give the collision marker names, or omit collision_ips to find them from the line.
-    The ACC-model RF input sums the 400 and 800 MHz cavity voltages.
+    Use beam_beam['ips'] for the collision markers. An explicit collision_ips overrides this setting.
+    If neither is supplied, read the collision markers from the line.
+    Cavity voltages and their frequencies come from the selected line.
     """
     if inputs is None:
         inputs = prepare_beam_inputs(model, mode)
+    if collision_ips is None:
+        collision_ips = beam_beam.get('ips')
     if collision_ips is None:
         collision_ips = build_sections(line)['COLLISION_POINTS']
     point = inputs['mode_dict'][mode]
@@ -154,7 +157,7 @@ def get_selected_rf(line, cavity_names, circumference):
 def _selected_rf_band(frequency, rf_systems):
     """Find the first prescribed band containing this frequency."""
     if rf_systems == 'all':
-        return 'all'
+        return 'all' if frequency > 0 else None
     for label, window in rf_systems.items():
         if abs(frequency - window['frequency']) < window['tolerance']:
             return label
@@ -212,15 +215,10 @@ def print_rf_settings(line, cavity_names):
 
 
 def _machine_rf(line, circumference):
-    """Sum both RF bands using the frequency windows in the ACC-model parameter-table script."""
-    systems = {400: dict(frequency=400e6, tolerance=10e6),
-               800: dict(frequency=800e6, tolerance=10e6)}
-    frequencies, bands = group_rf_cavities(line, circumference, systems)
-    voltage = bands[400]['voltage'] + bands[800]['voltage']
-    # Report the selected cavities in lattice order, including repeated passages.
-    selected = set(bands[400]['names'] + bands[800]['names'])
-    cavities = [name for name in line.element_names if name in selected]
-    return dict(voltage=voltage, cavities=cavities, by_frequency=frequencies)
+    """Sum signed cavity voltages in lattice order and report the total at each RF frequency."""
+    by_frequency, bands = group_rf_cavities(line, circumference)
+    rf = bands['all']
+    return dict(voltage=rf['voltage'], cavities=rf['names'], by_frequency=by_frequency)
 
 
 def horizontal_crossing_angle(beam_beam):
@@ -239,8 +237,8 @@ def _configure_generator(gen, line, twiss, point, rf, beam_beam, collision_ips):
     if abs(gen.energy - point['energy']) >= 1.:
         raise ValueError(f"Mode {point['mode']} expects a beam near {point['energy']} GeV, got {gen.energy} GeV")
     gen.n_ip = len(collision_ips)
-    if gen.n_ip != 4 or beam_beam['num_IPs'] != gen.n_ip:
-        raise ValueError('The ACC-model beam calculation requires four collision IPs and num_IPs=4')
+    if gen.n_ip != 4 or len(set(collision_ips)) != 4:
+        raise ValueError('The ACC-model beam calculation requires four collision IPs with distinct names')
     gen.crossing_angle = horizontal_crossing_angle(beam_beam)
     gen.circumference = twiss.s[-1]
     gen.energy_loss_per_turn = twiss.energy_loss / 1e9

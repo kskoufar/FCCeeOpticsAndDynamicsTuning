@@ -228,7 +228,6 @@ def test_orbit_signs_and_live_weight_for_shared_horizontal_kick():
         dict(elements={'h1': 1, 'h2': -1}, field='knl[0]', weight=dict(name='ratio', value=2.))])])
     knobs.install_orbit_knobs(line, definition)
     line['steer'] = 1.e-4
-    knobs.install_nonlinear_switch(line)
     line['ratio'] = .5
     knobs.install_orbit_knobs(line, definition)
     assert line['h1'].knl[0] == -5.e-5

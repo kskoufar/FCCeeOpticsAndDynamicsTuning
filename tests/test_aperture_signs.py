@@ -147,27 +147,26 @@ def test_report_requires_a_named_statistical_component():
 
 
 def test_frozen_assignments_describe_complementary_beams_in_original_catalogue_regions():
-    folder = Path(__file__).resolve().parents[1] / 'model_definitions/LCC_107.0.3/z'
+    folder = Path(__file__).resolve().parents[1] / 'model_definitions/LCC_108.4.0/z'
     definitions = read_yaml(folder / 'circuits/fccee_z_magnet_bores.yaml')
-    catalogue = read_yaml(folder / 'circuits/fccee_z_circuits.yaml')
-    assert 'Frozen' in definitions['STATUS'] and 'user-confirmed' in definitions['STATUS']
+    catalogue = read_yaml(folder / 'circuits/fccee_z_circuits_beam_1.yaml')
     assert len(definitions['ARCS']) == 8
-    assert set(definitions['BEAM_APERTURES']) == {'fccee_p_ring', 'fccee_e_ring'}
+    assert set(definitions['BEAM_APERTURES']) == {'z_p', 'z_e'}
     assert definitions['BEAM_DIRECTIONS'] == {
-        'fccee_p_ring': 'clockwise', 'fccee_e_ring': 'counterclockwise'}
-    apertures = definitions['BEAM_APERTURES']['fccee_p_ring']
+        'z_p': 'clockwise', 'z_e': 'counterclockwise'}
+    apertures = definitions['BEAM_APERTURES']['z_p']
     assert len(apertures) == 24
     assert set(apertures) <= set(catalogue['regions'])
     assert set(definitions['ARCS']) <= set(apertures)
     assert apertures['DS1R'] == apertures['ARC12'] == apertures['DS2L'] == 2
     assert apertures['DS2R'] == apertures['ARC23'] == apertures['DS3L'] == 1
-    electron_apertures = definitions['BEAM_APERTURES']['fccee_e_ring']
+    electron_apertures = definitions['BEAM_APERTURES']['z_e']
     assert set(electron_apertures) == set(apertures)
     assert all(electron_apertures[region] == 3 - aperture
                for region, aperture in apertures.items())
     bounds = definitions['REGION_BOUNDARIES']
-    assert set(bounds['fccee_p_ring']) == set(bounds['fccee_e_ring']) == set(apertures)
-    assert bounds['fccee_p_ring']['DS3R'] == ['end_straight_start_ds_ipd', 'end_ds_start_arc_ipd']
-    assert bounds['fccee_p_ring']['DS4R'] == ['end_straight_start_ds_ipf', 'end_ds_start_arc_ipf']
-    assert all(bounds['fccee_e_ring'][region] == list(reversed(pair))
-               for region, pair in bounds['fccee_p_ring'].items())
+    assert set(bounds['z_p']) == set(bounds['z_e']) == set(apertures)
+    assert bounds['z_p']['DS3R'] == ['end_straight_start_ds_ipd.p', 'end_ds_start_arc_ipd.p']
+    assert bounds['z_e']['DS3R'] == ['end_arc_start_ds_ipd.e', 'end_ds_start_straight_ipd.e']
+    for beam in ('p', 'e'):
+        assert all(m.endswith('.' + beam) for pair in bounds['z_' + beam].values() for m in pair)

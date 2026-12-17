@@ -22,14 +22,13 @@ def sextupole_line():
                 for family in ('sf1a', 'sf2a', 'sd1a', 'sd2a', 'sf1fl')}
     elements['sf1a.1'] = xt.Sextupole(length=.3)
     line = xt.Line(elements=elements, element_names=list(elements))
-    line['on_nonlinear'] = .25
     for family, strength in zip(('sf1', 'sf2', 'sd1', 'sd2'), (.2, .3, -.4, -.5)):
         line['base_' + family] = strength
         line.ref['k' + family] = line.ref['base_' + family]
     line['ksf1fl'] = line.ref['ksf1'] + .1
     for name in elements:
         family = name.split('.')[0] if name.startswith('sf1fl') else name[:3]
-        line.ref[name].k2 = line.ref['k' + family] * line.ref['on_nonlinear']
+        line.ref[name].k2 = line.ref['k' + family]
     return line
 
 
@@ -45,13 +44,11 @@ def test_chromaticity_offsets_follow_family_expressions_and_reload(
     line[knobs[0]] = .02
     assert line['ksf1'] == pytest.approx(.22)
     assert line['base_sf1'] == .2
-    assert line['sf1a.0'].k2 == pytest.approx(.055)
-    assert line['sf1a.1'].k2 == pytest.approx(.055)
-    assert line['sf1fl.0'].k2 == pytest.approx(.08)  # Derived families follow too.
-    line['on_nonlinear'] = .5
-    assert line['sf1a.0'].k2 == pytest.approx(.11)
+    assert line['sf1a.0'].k2 == pytest.approx(.22)
+    assert line['sf1a.1'].k2 == pytest.approx(.22)
+    assert line['sf1fl.0'].k2 == pytest.approx(.32)  # Derived families follow too.
     line['base_sf1'] = .4
-    assert line['sf1a.0'].k2 == pytest.approx(.21)
+    assert line['sf1a.0'].k2 == pytest.approx(.42)
     assert {name: str(line.ref[name].k2.xdeps.expr)
             for name in line.element_names} == element_expressions
     line.to_json(tmp_path / 'line.json')
@@ -61,10 +58,10 @@ def test_chromaticity_offsets_follow_family_expressions_and_reload(
         install(reloaded)
     assert str(reloaded.ref['ksf1'].xdeps.expr) == expression
     assert reloaded[knobs[0]] == .02
-    assert reloaded['sf1a.0'].k2 == pytest.approx(.21)
+    assert reloaded['sf1a.0'].k2 == pytest.approx(.42)
     reloaded['on_chromaticity_corr'] = 0.
-    assert reloaded['sf1a.0'].k2 == pytest.approx(.2)
-    assert reloaded['sf1fl.0'].k2 == pytest.approx(.25)
+    assert reloaded['sf1a.0'].k2 == pytest.approx(.4)
+    assert reloaded['sf1fl.0'].k2 == pytest.approx(.5)
 
 
 def test_chromaticity_installer_rejects_existing_knob(chromaticity_module):
@@ -82,14 +79,13 @@ def test_chromaticity_installer_rejects_existing_knob(chromaticity_module):
 @pytest.mark.parametrize('mode', ['legacy_additive', 'additive', 'scale'])
 def test_chromaticity_response_and_ideal_targets(chromaticity_module, monkeypatch, mode):
     line = sextupole_line()
-    line['on_nonlinear'] = 1.
     if mode == 'legacy_additive':
         knobs = chromaticity_module.install_chromaticity_knobs(line)
     else:
         from lattice_preparation.knobs import install_chromaticity_knobs
         knobs = install_chromaticity_knobs(line, type=mode)
     initial_value = 1. if mode == 'scale' else 0.
-    natural, ideal = np.array([-30., -40.]), np.array([2., 3.])
+    ideal = np.array([2., 3.])
     matrix = np.array([[10., 20., 3., 4.], [-1., -2., -30., -40.]])
     calls = []
 
@@ -99,9 +95,8 @@ def test_chromaticity_response_and_ideal_targets(chromaticity_module, monkeypatc
             assert kwargs['method'] == '4d' and kwargs['delta0'] == 0.
             assert kwargs['delta_chrom'] == 2e-4
             assert kwargs['radiation_integrals'] is False
-        calls.append(line['on_nonlinear'])
-        values = natural + line['on_nonlinear'] * (ideal - natural)
-        values += matrix @ (np.array(line.get(knobs)) - initial_value)
+        calls.append(line['base_sf1'])
+        values = ideal + matrix @ (np.array(line.get(knobs)) - initial_value)
         return xd.Table(dict(name=np.array(['ip']), particle_on_co=object(),
                              completed_init='periodic', periodic=True, dqx=values[0], dqy=values[1]),
                         col_names=['name'])
@@ -117,13 +112,11 @@ def test_chromaticity_response_and_ideal_targets(chromaticity_module, monkeypatc
     assert not opt.action_twiss.allow_twiss_failure
     assert opt.action_twiss.kwargs['delta_chrom'] == 2e-4
     np.testing.assert_allclose(opt.response.matrix, matrix)
-    assert line['on_nonlinear'] == 1.
     assert opt.reference is reference
     assert opt.nominal_knob_values == dict.fromkeys(knobs, initial_value)
     np.testing.assert_array_equal(line.get(knobs), np.full(4, initial_value))
     np.testing.assert_array_equal(opt.ideal_chromaticities, ideal)
-    assert calls[1:] == [1.] * 9  # Default-action setup and eight probes.
-    line['on_nonlinear'] = 1.
+    assert calls[1:] == [.2] * 9  # Default-action setup and eight probes.
     tw = evaluate()
     assert opt.goal(tw)
     tw['dqx'] += .2
@@ -162,10 +155,10 @@ def test_chromaticity_builder_leaves_nonlinear_strength_unchanged_on_failure(chr
     line = sextupole_line()
     chromaticity_module.install_chromaticity_knobs(line)
     def fail(co_guess, *, chrom, **kwargs):
-        assert chrom and line['on_nonlinear'] == .25
+        assert chrom and line['base_sf1'] == .2
         raise ValueError('Failed nominal chromatic Twiss')
     monkeypatch.setattr(line, 'twiss', fail)
     with pytest.raises(ValueError, match='Failed nominal chromatic Twiss'):
         chromaticity_module.build_chromaticity_corr_optimizer(
             line, xd.Table(dict(name=np.array(['ip']), dqx=2., dqy=3.), col_names=['name']))
-    assert line['on_nonlinear'] == .25
+    assert line['base_sf1'] == .2
