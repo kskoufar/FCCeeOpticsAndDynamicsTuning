@@ -281,18 +281,19 @@ def remember_main_field(line, name, declared=None):
     if has_installed_field_errors(line, name):
         return None
     field = main_field(line, name, declared)
-    record = dict(order=field['order'] if field else None,
-                  is_skew=field['is_skew'] if field else False,
-                  initial_strength=field['strength'] if field else None,
-                  fields_installed=False)
-    if type(line.get(name)).__name__ == 'Multipole':
-        element = line.get(name)
+    record = dict(initial_strength=field['strength'] if field else None)
+    element = line.get(name)
+    # Typed magnets have a dedicated main field. Only a generic Multipole mixes
+    # design components and installed errors in the same coefficient arrays.
+    if type(element).__name__ == 'Multipole':
+        record.update(order=field['order'] if field else None,
+                      is_skew=field['is_skew'] if field else False,
+                      fields_installed=False, components={}, initial_components={})
         original = {}
         for array in ('knl', 'ksl', 'knl_rel', 'ksl_rel'):
             for order, value in enumerate(getattr(element, array)):
                 ref = getattr(line.ref[name], array)[order]
                 original[ref] = ref._expr if ref._expr is not None else float(value)
-        record.update(components={}, initial_components={})
         for array in ('knl', 'ksl'):
             for order, value in enumerate(getattr(element, array)):
                 ref = getattr(line.ref[name], array)[order]
@@ -576,7 +577,7 @@ def _assign_categories(table, groups, sections):
 
 
 def group_magnets_by_family(line, catalogue, sections):
-    """Group lattice elements by catalogue family, circuit, region and lattice-derived magnet category.
+    """Store the magnet groups in line.metadata['magnets_by_family'] and return the same dictionary.
 
     Each family maps to rows with circuit, region, category and elements.
     Lattice magnets absent from the catalogue appear under 'uncatalogued'.
@@ -605,4 +606,5 @@ def group_magnets_by_family(line, catalogue, sections):
                 rows[key] = dict(circuit=circuit, region=region, category=category, elements=[])
             rows[key]['elements'].append(name)
         mapping[family] = list(rows.values())
+    line.metadata['magnets_by_family'] = mapping
     return mapping

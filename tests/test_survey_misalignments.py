@@ -115,6 +115,8 @@ def test_bpm_follows_survey_at_its_own_position_once_and_retains_residuals(tmp_p
     seed = write_seed(tmp_path / 'survey.coo', WALL_POINTS, WALL_POINTS @ rotation.T + displacement)
     if survey_first:
         errors.install_survey_misalignments(line, seed)
+        line = xt.Line.from_dict(line.to_dict())
+        assert 'bpm_q' in line.metadata['tuning_errors']['bpm_alignment_variables']
         survey_only = errors.get_bpm_alignment(line)['bpm_q']
         assert survey_only['shift_x'] == 0.
         assert survey_only['rot_s_rad'] == 0.
@@ -125,7 +127,9 @@ def test_bpm_follows_survey_at_its_own_position_once_and_retains_residuals(tmp_p
     errors.install_bpm_readout_errors(line, samples)
     line['on_error_bpm'] = 1.
     if not survey_first:
+        line = xt.Line.from_dict(line.to_dict())
         errors.install_survey_misalignments(line, seed)
+    assert 'bpm_alignment_variables' not in line.metadata['tuning_errors']
 
     point = np.array([0., 0., 2.])  # Marker entrance relative to the parent entrance.
     moved_bpm = rotation @ point + displacement - point
@@ -255,6 +259,9 @@ def test_survey_bpm_keeps_following_an_initially_aligned_parent(tmp_path):
     line['on_error_bpm'] = 1.
     seed = write_seed(tmp_path / 'survey.coo', WALL_POINTS, WALL_POINTS + [.001, 0., 0.])
     errors.install_survey_misalignments(line, seed)
+    # Only x has a readout sample. Keep the survey's y and roll connections too.
+    line = xt.Line.from_dict(line.to_dict())
+    assert set(errors.get_bpm_alignment_variables(line)['bpm_q']) == {'shift_x', 'shift_y', 'rot_s_rad'}
     line['on_error_survey'] = 1.
     assert errors.get_bpm_alignment(line)['bpm_q']['shift_x'] == pytest.approx(.001020)
     placement = dict(TRUNCATION=3., MAGNET_MISALIGNMENT_ERRORS=[dict(

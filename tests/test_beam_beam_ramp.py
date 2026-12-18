@@ -229,6 +229,28 @@ def test_slow_drift_after_a_quiet_window_rejects_the_strength(quantity):
     assert check.window_change < .01
 
 
+def test_cell_16_selects_ramp_for_current_mode_and_loaded_lines(monkeypatch):
+    ns = settings_namespace()
+    ns.update(line=object(), matched_beam_parameters={}, opposing_beam_line=object(),
+              opposing_beam_parameters={})
+    requested = []
+
+    def record_ramp(line, parameters, collisions, *, beam_beam_strengths, **options):
+        """Collect the requested fractions across interactive runs of cell 16."""
+        requested.append(beam_beam_strengths)
+        return None, dict(beam_parameters=parameters)
+
+    monkeypatch.setattr(beam_beam, 'ramp_lenses', record_ramp)
+    run_cells(ns, 16)
+    ns['MODE'] = 't'
+    run_cells(ns, 16)
+    ns.update(MODE='z', opposing_beam_line=None, opposing_beam_parameters=None)
+    run_cells(ns, 16)
+    ns.update(opposing_beam_line=object(), opposing_beam_parameters={}, BEAM_BEAM_STRENGTHS=[.25, 1.])
+    run_cells(ns, 16)
+    assert requested == [[.5, 1.], [1.], [1.], [.25, 1.]]
+
+
 def test_opposing_beam_limits_the_ramp_and_lenses_use_its_bunch_sizes(prepared_ring, monkeypatch):
     ns = prepared_ring
     tracked = ns['line']
@@ -715,11 +737,13 @@ def test_failure_after_lens_update_restores_previous_state(prepared_ring, monkey
 
 def test_collisions_off_skips_the_ramp():
     ns = settings_namespace()
+    ns['ramp_strengths'] = [.5, 1.]
     ns['BEAM_BEAM']['collisions'] = False
     ns['matched_beam_parameters'] = {'beta_star_ips': ['ipa', 'ipd', 'ipg', 'ipj']}
     ns['opposing_beam_parameters'] = {'bunch_length': .02}
     run_cells(ns, 16)
     assert ns['machine_parameters'] == ns['matched_beam_parameters']
     assert ns['opposing_beam_final_parameters'] == ns['opposing_beam_parameters']
+    assert ns['ramp_strengths'] is None
     assert ns['beta_history'] is None
     assert ns['ramp_result'] is None

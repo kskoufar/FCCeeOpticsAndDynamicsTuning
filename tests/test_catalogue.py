@@ -340,12 +340,14 @@ def test_mapping_uses_configured_boundaries_and_preserves_catalogue_region(model
         'custom_straight': ('end_ds_start_straight_ipb', 'end_straight_start_ds_ipb')}
     sections['COLLISION_POINTS'] = []
     mapping = circuits_preparation.group_magnets_by_family(moved, catalogue, sections)
+    assert moved.metadata['magnets_by_family'] is mapping
     assert mapping['QF2A'][0] == dict(
         circuit=None, region='INS2', category='straight_quadrupole', elements=['qf2a.0'])
     # Circuit labels describe the supplied grouping; physical boundaries still
     # determine tolerances if a supplied group extends into a straight.
     catalogue['circuits'] = {'CIRCUIT_ipa_ipb_l_qf': ['qf2a.0']}
     mapping = circuits_preparation.group_magnets_by_family(moved, catalogue, sections)
+    assert moved.metadata['magnets_by_family'] is mapping
     assert mapping['QF2A'][0]['region'] == 'INS2'
     assert mapping['QF2A'][0]['circuit'] == 'CIRCUIT_ipa_ipb_l_qf'
     assert mapping['QF2A'][0]['category'] == 'straight_quadrupole'
@@ -404,9 +406,9 @@ def test_mapping_reports_ambiguous_catalogue_memberships(model_input, groups):
         mapping_for(line, model_input, **{groups: duplicates})
 
 
-def test_mapping_is_read_only_and_keeps_family_details(model_input):
+def test_grouping_only_updates_family_metadata(model_input):
     line = xt.load(model_input, with_progress=False)['z_p']
-    before = line.to_dict()
+    expected = deepcopy(line.to_dict())
     # Model grouping is available even when there is no error recipe.
     for name in ('original_errors.yaml', 'fccee_z_errors.yaml'):
         (model_input.parent.parent / 'errors' / name).unlink()
@@ -415,4 +417,5 @@ def test_mapping_is_read_only_and_keeps_family_details(model_input):
                for rows in mapping.values() for row in rows)
     assert any(row['region'] == 'ARC12' and row['category'] == 'arc_quadrupole'
                and 'qf2a.0' in row['elements'] for row in mapping['QF2A'])
-    np.testing.assert_equal(line.to_dict(), before)
+    expected['metadata']['magnets_by_family'] = mapping
+    np.testing.assert_equal(line.to_dict(), expected)

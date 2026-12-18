@@ -72,7 +72,7 @@ def test_samples_retain_source_values_rng_and_full_signs(
     # A second installation uses the captured clean main, with no new controls
     # or double sign conversion. Its own source realization is retained.
     first = line.get_table(attr=True)
-    controls = set(line.metadata['tuning_errors']['knobs'])
+    controls = errors.error_knob_names(line)
     errors.install_errors(line, definitions, membership(order),
                           magnet_bore_mapping=bore_map(aperture, direction))
     second = line.get_table(attr=True)
@@ -83,7 +83,7 @@ def test_samples_retain_source_values_rng_and_full_signs(
             column = f'k{n}{skew}l'
             assert second[column, 'm'] - baseline == pytest.approx(
                 2 * (first[column, 'm'] - baseline), abs=1e-15)
-    assert set(line.metadata['tuning_errors']['knobs']) == controls
+    assert errors.error_knob_names(line) == controls
     line['on_error_field'] = 0.
     path = tmp_path / 'signed.json'
     line.to_json(path)
@@ -167,6 +167,17 @@ def test_independent_draws_receive_the_same_reference_conversion_as_the_mean(dir
         assert term['systematic'] == factor
         assert term['random_sigma'] == .5
     assert len(set(original_draws)) == 3
+    errors.install_magnet_field_errors(line, samples)
+    saved = line.metadata['tuning_errors']
+    assert len(saved['field_settings']) == 2  # Separate apertures, shared settings for qB and qC.
+    rows = errors.get_field_error_summary(line)
+    assert [row['source_random'] for row in rows] == original_draws
+    for name, row in zip(names, rows, strict=True):
+        draw, = saved['magnets'][name]['field_errors']['a2']
+        assert 'source_random' not in draw and 'signs' not in draw
+        assert row['signs']['aperture'] == mapping[name]['aperture']
+    rows[1]['signs']['aperture'] = 99
+    assert errors.get_field_error_summary(line)[1]['signs']['aperture'] == 1
 
 
 @pytest.mark.parametrize('mean', [0., 1., -.7])

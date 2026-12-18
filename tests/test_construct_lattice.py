@@ -234,16 +234,36 @@ def test_both_requires_two_real_lines(tmp_path, collisions):
         run_loading_cells(**settings, LOCAL_MODEL={'p': files['p']})
 
 
-def test_saved_static_realization_is_reused_and_a_new_seed_can_be_added(model_input, tmp_path):
+@pytest.mark.parametrize('layout', ['history', 'both', 'top_level'])
+def test_saved_static_realization_is_reused_and_a_new_seed_can_be_added(model_input, tmp_path, layout):
     ns = run_preparation_cells(LOCAL_MODEL=model_input)
+    metadata = ns['line'].metadata['tuning_errors']
+    first, = metadata['installations']
+    assert not metadata.keys() & first.keys()
+    assert not metadata.keys() & {'knobs', 'counts', 'girders'}
+    if layout in ('both', 'top_level'):
+        metadata.update(first)
+        metadata['knobs'] = ns['errors'].error_knob_names(ns['line'])
+        metadata['counts'] = {'old_category': 99}
+        metadata['girders'] = {}
+    if layout == 'top_level':
+        del metadata['installations']
     path = tmp_path / 'already_prepared.json'
     ns['line'].to_json(path)
     ns = run_preparation_cells(LOCAL_MODEL=path)
-    history = ns['line'].metadata['tuning_errors']['installations']
-    assert len(history) == 1
+    metadata = ns['line'].metadata['tuning_errors']
+    assert ns['sampled_errors'] is None
+    assert metadata['installations'] == [first]
+    assert not metadata.keys() & {'knobs', 'counts', 'girders'}
+    assert not metadata.keys() & first.keys()
     ns['ERROR_SEED'] += 1
     run_cells(ns, 9)
-    assert [r['seed'] for r in history] == [ns['ERROR_SEED']-1, ns['ERROR_SEED']]
+    expected = [first, dict(first, seed=ns['ERROR_SEED'])]
+    assert metadata['installations'] == expected
+    assert not metadata.keys() & {'knobs', 'counts', 'girders'}
+    ns['ERROR_SEED'] = first['seed']
+    run_cells(ns, 9)
+    assert ns['sampled_errors'] is None and metadata['installations'] == expected
 
 
 def test_local_environment_does_not_guess_between_unmatched_lines(model_input, tmp_path):
@@ -528,8 +548,8 @@ def test_knob_cell_family_modes_and_matching_survive_a_rerun(model_input, tune_t
         knobs.install_tune_knobs(line, families=['kqf2'], type='scale')
         line['kqf2_tune_corr'] = 1.01
     run_knob_cell(namespace, tune_type=tune_type, chromaticity_type=chroma_type)
-    assert line.metadata['correction_knobs']['tunes']['type'] == tune_type
-    assert line.metadata['correction_knobs']['chromaticity']['type'] == chroma_type
+    assert line.metadata['correction_knobs']['tunes']['operation'] == tune_type
+    assert line.metadata['correction_knobs']['chromaticity']['operation'] == chroma_type
     assert line['kqf2_tune_corr'] == (1.01 if existing_scale else float(tune_type == 'scale'))
     assert line['ksf1_chromaticity_corr'] == float(chroma_type == 'scale')
 
@@ -710,6 +730,11 @@ def test_yaml_switch_and_knob_names_drive_the_fields_and_reference_reset(model_i
     line['tune_gate'], line['pair'] = .5, .02
     line['ksf1_chromaticity_corr'] = .03
     knobs.record_matched_settings(line)
+    assert line.metadata['correction_knobs']['tunes'] == dict(
+        strength_variables=['kqf2', 'kqd1'], knob_names=['pair'],
+        knob_by_strength_variable={'kqf2': 'pair', 'kqd1': 'pair'},
+        operation='additive', knob_units='m^-2',
+        matched_knob_values={'pair': .02}, matched_switch_value=.5)
     line['tune_gate'], line['pair'], line['ksf1_chromaticity_corr'] = 0., 0., 0.
     run_cells(ns, 8, 10)
     monkeypatch.setattr(line, 'twiss', lambda **kwargs: None)
@@ -930,13 +955,14 @@ def test_constructor_installs_nominal_controls_and_preserves_expressions(
     line = namespace['line']
 
     assert namespace['loaded_model'] is (line if as_line else line.env)
-    assert line.metadata['tuning_errors']['source'] == namespace['errors_path'].name
+    first = line.metadata['tuning_errors']['installations'][0]
+    assert first['source'] == namespace['errors_path'].name
     assert namespace['model_definitions_dir'] == model_input.parent.parent
     assert namespace['circuits_path'].parent == namespace['model_definitions_dir'] / 'circuits'
     assert namespace['catalogue'] == catalogue
     assert namespace['tune_knobs'] == ['kqf2_tune_corr', 'kqd1_tune_corr']
     assert namespace['error_definitions']['FIELD_ERROR_DEFAULTS']['reference_radius'] == .010
-    assert line.metadata['tuning_errors']['seed'] == 12345
+    assert first['seed'] == 12345
     assert all(line[name] == 0. for name in STATIC_ERROR_FAMILY_SWITCHES)
     assert 'on_errors' not in line.vars
     assert list(line.element_names) == list(original.element_names)
@@ -947,15 +973,17 @@ def test_constructor_installs_nominal_controls_and_preserves_expressions(
     np.testing.assert_array_equal(line.get(list(variables.name)), variables.value)
     circuits = line.metadata['correction_knobs']
     trim_names = circuits['orbit']['x']['knobs'] + circuits['orbit']['y']['knobs']
-    for task in ('optics', 'coupling', 'tunes', 'chromaticity', 'second_order_chrom'):
+    for task in ('optics', 'coupling', 'second_order_chrom'):
         trim_names += circuits[task]['knobs']
+    for task in ('tunes', 'chromaticity'):
+        trim_names += circuits[task]['knob_names']
     np.testing.assert_array_equal(line.get(trim_names), np.zeros(len(trim_names)))
     assert 'on_nonlinear' not in line.vars
     switches = ['on_orbit_corr', 'on_optics_corr', 'on_coupling_corr',
                 'on_tune_corr', 'on_chromaticity_corr', 'on_arc_octupole_corr']
     np.testing.assert_array_equal(line.get(switches), np.ones(len(switches)))
-    assert circuits['added_correctors'] == []
-    assert circuits['tunes']['type'] == circuits['chromaticity']['type'] == 'additive'
+    assert 'added_correctors' not in circuits
+    assert circuits['tunes']['operation'] == circuits['chromaticity']['operation'] == 'additive'
 
     # Coupling and octupole trims leave the nominal sextupole strength intact.
     line['dk1sl_coupling_sf1a.0'] = 3e-4
@@ -1000,8 +1028,9 @@ def test_preparation_of_a_cycled_ring_preserves_each_magnets_errors_and_knobs(mo
     for key in ('magnets_by_family', 'magnet_bore_mapping', 'sampled_errors', 'sextupole_trim_summary'):
         assert cycled[key] == original[key]
     for group in ('optics', 'coupling', 'tunes', 'chromaticity', 'second_order_chrom'):
-        original_names = original['line'].metadata['correction_knobs'][group]['knobs']
-        cycled_names = cycled['line'].metadata['correction_knobs'][group]['knobs']
+        key = 'knob_names' if group in ('tunes', 'chromaticity') else 'knobs'
+        original_names = original['line'].metadata['correction_knobs'][group][key]
+        cycled_names = cycled['line'].metadata['correction_knobs'][group][key]
         assert set(cycled_names) == set(original_names)
     for plane in ('x', 'y'):
         original_orbit = original['line'].metadata['correction_knobs']['orbit'][plane]['knobs']

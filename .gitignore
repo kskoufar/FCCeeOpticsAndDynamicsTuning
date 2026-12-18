@@ -25,8 +25,9 @@ from_satya/
 /model_definitions/*/*/circuits/*.xlsx
 /model_definitions/*/*/errors/LT50+WIRE180_seed*.coo
 
-# Publish the four reference lines and their parameters. Keep other study outputs local.
+# Keep the reference lines, their parameters and one metadata report per energy.
 /prepared_lattices/**
 !/prepared_lattices/**/
 !/prepared_lattices/LCC_108.4.0/[zt]/prepared_lattice_[pe].json.gz
 !/prepared_lattices/LCC_108.4.0/[zt]/prepared_machine_parameters_[pe].yaml
+!/prepared_lattices/LCC_108.4.0/[zt]/FCCee_lattice_metadata.html

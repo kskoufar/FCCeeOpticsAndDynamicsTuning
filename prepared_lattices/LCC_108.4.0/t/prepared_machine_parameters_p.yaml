@@ -43,8 +43,8 @@ beam_parameters:
   normalized_emittance_y: 8.055583068649963e-07
   bunch_population: 216928719387.98193
   bunches_per_beam: 43.0
-  energy_spread_BS: 0.0025203878792517255
-  bunch_length_BS: 0.004548147406912721
+  energy_spread_BS: 0.0021644230813711632
+  bunch_length_BS: 0.003906792049657744
   energy_spread_SR: 0.0015616424448180771
   bunch_length_SR: 0.0028440247202853744
   rf_cavities: *id001
@@ -66,12 +66,12 @@ beam_parameters:
   rf_harmonic: 181440
   qs: 0.07765727127359684
   qs_generator: 0.0768820050786951
-  betastar_x: 0.5208368844130249
-  betastar_y: 0.001316967023864611
-  beambeam_tuneshift_x: 0.024012072496985833
-  beambeam_tuneshift_y: 0.08616434454538867
+  betastar_x: 0.47747083329744244
+  betastar_y: 0.0012766976674443975
+  beambeam_tuneshift_x: 0.028293794504171844
+  beambeam_tuneshift_y: 0.09631845434952149
   beamstrahlung_model: nohg_nocw
-  beamstrahlung_factor: 1.18
+  beamstrahlung_factor: 1.0
   momentum_acceptance: 0.020275869096145607
   sr_power_per_beam: 45000000.0
   generator_damping_time: 20.046848328382886
@@ -81,8 +81,8 @@ beam_parameters:
   qy: 147.24170000249546
   dqx: 2.530008245844777
   dqy: 6.749999828580903
-  energy_spread: 0.0025203878792517255
-  bunch_length: 0.004548147406912721
+  energy_spread: 0.0021644230813711632
+  bunch_length: 0.003906792049657744
 matched_beam_parameters:
   beam_parameter_source: LCC_108.4.0
   beta_star_ips:
@@ -104,8 +104,8 @@ matched_beam_parameters:
   normalized_emittance_y: 8.055583068649963e-07
   bunch_population: 216928719387.98193
   bunches_per_beam: 43.0
-  energy_spread_BS: 0.0023130193155520987
-  bunch_length_BS: 0.004212413753068847
+  energy_spread_BS: 0.001960185860637372
+  bunch_length_BS: 0.003569842163617667
   energy_spread_SR: 0.0015616424448180771
   bunch_length_SR: 0.0028440247202853744
   rf_cavities: *id001
@@ -117,13 +117,13 @@ matched_beam_parameters:
   qs_generator: 0.0768820050786951
   betastar_x: 0.9007813203598081
   betastar_y: 0.001612143355259357
-  beambeam_tuneshift_x: 0.04072850571957501
-  beambeam_tuneshift_y: 0.09382690239789704
+  beambeam_tuneshift_x: 0.05008293923286934
+  beambeam_tuneshift_y: 0.10404543845941777
   beamstrahlung_model: nohg_nocw
-  beamstrahlung_factor: 1.18
+  beamstrahlung_factor: 1.0
   momentum_acceptance: 0.020275869096145607
   sr_power_per_beam: 45000000.0
-  luminosity: 1.137863429586758e+34
+  luminosity: 1.2617862938310597e+34
   generator_damping_time: 20.046848328382886
   longitudinal_damping_time: 20.059744983755166
   i4i2: -4.49172066864144e-05
@@ -131,5 +131,5 @@ matched_beam_parameters:
   qy: 147.24170000249546
   dqx: 2.530008245844777
   dqy: 6.749999828580903
-  energy_spread: 0.0023130193155520987
-  bunch_length: 0.004212413753068847
+  energy_spread: 0.001960185860637372
+  bunch_length: 0.003569842163617667

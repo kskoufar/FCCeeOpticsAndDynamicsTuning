@@ -87,9 +87,9 @@ def test_beam_generator_energy_emittance_and_power_conventions(temp_context_defa
     assert power == pytest.approx(45e6)
     assert reference['beambeam_tuneshift_y'] <= .09 * (1 + 1e-10)
     assert reference['beamstrahlung_model'] == 'nohg_nocw'
-    # A bracketed equilibrium solve for these optics, including the Z length factor of 1.2.
-    assert reference['bunch_length_BS'] == pytest.approx(.01459565983, rel=1e-7)
-    assert reference['energy_spread_BS'] == pytest.approx(.00251024025, rel=1e-7)
+    # A bracketed equilibrium solve for these optics with no extra Z lengthening.
+    assert reference['bunch_length_BS'] == pytest.approx(.01216304986, rel=1e-7)
+    assert reference['energy_spread_BS'] == pytest.approx(.00209186688, rel=1e-7)
     assert reference['bunch_length_BS'] > reference['bunch_length_SR'] > 0
     state = 'BS' if collisions else 'SR'
     assert reference['bunch_length'] == reference[f'bunch_length_{state}']
@@ -175,7 +175,7 @@ def test_constructor_beam_cells_use_selected_rf_and_four_ip_means_without_changi
     assert reference['betastar_x'] == pytest.approx(.13)
     assert reference['betastar_y'] == pytest.approx(.0025)
     assert reference['emittance_x'] == twiss.eq_gemitt_x
-    assert reference['beamstrahlung_factor'] == 1.2
+    assert reference['beamstrahlung_factor'] == 1.0
     assert reference['beambeam_tuneshift_y'] <= .09 * 140 / 143.449594 * (1 + 1e-10)
     matched = GeneratorTwiss()
     matched.ip_names = twiss.ip_names

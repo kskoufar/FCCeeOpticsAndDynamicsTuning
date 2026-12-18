@@ -66,6 +66,15 @@ def test_model_widths_follow_parent_categories_and_preserve_draws():
     mapping['DS'][0]['region'] = 'INS3'
     mapping['STRAIGHT'][0]['region'] = 'ARC12'
     assert errors.sample_errors(line, definitions, mapping, seed=52) == actual
+    errors.install_bpm_readout_errors(line, actual)
+    stored = line.metadata['tuning_errors']['bpm_samples']
+    for name, offsets in actual['bpm_samples'].items():
+        index = 0 if name in ('bpm_arc', 'bpm_ds') else 1
+        assert stored[name] == dict(prescription_index=index,
+                                    prescription_name=definitions['BPM_READOUT_ERRORS'][index]['name'],
+                                    random={axis: term['random'] for axis, term in offsets.items()})
+        for axis, term in errors.expanded_bpm_sample(stored[name]).items():
+            assert dict(term, element_name=name, axis=axis) == offsets[axis]['contributions'][0]
 
 
 @pytest.mark.parametrize('selection', [dict(elements=['bpm_ds']), dict(elements=['ds']),
@@ -106,6 +115,23 @@ def test_overlapping_bpm_contributions_and_partial_overrides_add():
     assert first['name'] is None and second['name'] == 'extra'
     assert [first['definition'], second['definition']] == [0, 1]
     assert first['systematic'] == 2e-6 and second['systematic'] == 5e-6
+    errors.install_bpm_readout_errors(line, samples)
+    stored = line.metadata['tuning_errors']['bpm_samples']['bpm_arc']['shift_x']
+    assert stored['systematic'] == values['systematic'] and stored['random'] == values['random']
+    assert [term['definition'] for term in stored['contributions']] == [0, 1]
+
+
+def test_distinct_bpm_rules_with_the_same_label_keep_their_axes():
+    line, mapping, definitions = make_model()
+    definitions['BPM_READOUT_ERRORS'] = [
+        dict(name='same', elements=['arc'], axes=dict(shift_x=dict(systematic=2e-6))),
+        dict(name='same', elements=['arc'], axes=dict(shift_y=dict(systematic=-3e-6)))]
+    data = errors.install_errors(line, definitions, mapping)
+    sample = data['bpm_samples']['bpm_arc']
+    assert sample['shift_x']['definition'] == 0 and sample['shift_y']['definition'] == 1
+    assert errors.expanded_bpm_sample(sample) == sample
+    line['on_error_bpm'] = 1.
+    assert errors.get_bpm_alignment(line)['bpm_arc'] == dict(shift_x=2e-6, shift_y=-3e-6)
 
 
 def test_bpm_controls_parent_motion_later_additions_and_native_reload(tmp_path):
@@ -120,7 +146,11 @@ def test_bpm_controls_parent_motion_later_additions_and_native_reload(tmp_path):
         MAGNETIC_CENTRE_ERRORS=[dict(elements=['arc'], axes=dict(shift_x=dict(systematic=-56e-6)))],
         GIRDER_MISALIGNMENT_ERRORS=dict(shift_x=dict(systematic=100e-6), rot_s_rad=dict(systematic=200e-6)))
     metadata = errors.install_errors(line, definitions, mapping, seed=15)
-    samples = deepcopy(metadata['bpm_samples']['bpm_arc'])
+    compact = metadata['bpm_samples']['bpm_arc']
+    assert compact['prescription_index'] == 0 and compact['prescription_name'] is None
+    assert compact['systematic'] == dict(shift_x=3e-6, shift_y=2e-6, rot_s_rad=5e-6)
+    samples = errors.expanded_bpm_sample(compact)
+    assert all(not {'contributions', 'axis', 'element_name'} & value.keys() for value in samples.values())
     line['on_error_alignment'] = line['on_error_girder'] = line['on_error_field'] = 1.
     for control in ('on_error_bpm', 'on_error_bpm_random',
                     'on_error_bpm_systematic', 'on_error_bpm_shift_x'):
@@ -138,6 +168,9 @@ def test_bpm_controls_parent_motion_later_additions_and_native_reload(tmp_path):
     extra = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01), BPM_READOUT_ERRORS=[
         dict(elements=['bpm_arc'], axes=dict(shift_x=dict(systematic=7e-6)))])
     errors.install_errors(line, extra, mapping, seed=29)
+    first, second = metadata['bpm_samples']['bpm_arc']['shift_x']['contributions']
+    assert first == samples['shift_x']
+    assert second['seed'] == 29 and second['systematic'] == 7e-6
     assert errors.get_bpm_alignment(line)['bpm_arc']['shift_x'] == pytest.approx(before + 7e-6)
     # A later support displacement reaches the already-installed readout exactly once.
     errors.install_errors(line, dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01),
@@ -176,6 +209,7 @@ def test_bpm_exclusions_match_the_bpm_or_its_parent(model_input, excluded_name):
                        EXCLUDED_ELEMENTS=[excluded_name])
     metadata = errors.install_errors(line, definitions, {})
     assert set(metadata['bpm_samples']) == {'bpm_qf2a.0'}
-    assert set(metadata['bpm_alignment_variables']) == {'bpm_qf2a.0'}
+    assert 'bpm_alignment_variables' not in metadata
+    assert set(errors.get_bpm_alignment_variables(line)) == {'bpm_qf2a.0'}
     assert set(errors.get_bpm_alignment(line)) == {'bpm_qf2a.0'}
     assert 'err_bpm_qd1a.0_shift_x' not in line.vars

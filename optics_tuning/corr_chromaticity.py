@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import xtrack as xt
 
+from lattice_preparation.knobs import strength_knob_record
 from optics_tuning.correction_optimizer import CorrectionOptimizer
 
 
@@ -28,9 +29,9 @@ def build_chromaticity_corr_optimizer(line, reference, *, settings=None, **twiss
     if settings is None:
         settings = copy(DEFAULT_CHROMATICITY_CORR_SETTINGS)
     twiss_kwargs.setdefault('delta_chrom', 2e-4)
-    chromaticity_controls = line.metadata['correction_knobs']['chromaticity']
-    knobs = chromaticity_controls['knobs']
-    initial_values = chromaticity_controls['nominal_values']
+    chromaticity_controls = strength_knob_record(line.metadata['correction_knobs']['chromaticity'])
+    knobs = chromaticity_controls['knob_names']
+    initial_values = chromaticity_controls['matched_knob_values']
     targets = [
         xt.Target('dqx', value=reference.dqx,
                   tol=settings.chromaticity_tol, tag='dqx'),
@@ -73,8 +74,8 @@ def install_chromaticity_knobs(line):
         line[knob] = 0.
         line.ref[family] += line.ref[switch] * line.ref[knob]
     line.metadata.setdefault('correction_knobs', {})['chromaticity'] = dict(
-        knobs=knobs, nominal_values=dict.fromkeys(knobs, 0.),
-        family_knobs=list(families), units='m^-3')
+        strength_variables=list(families), knob_names=knobs, operation='additive',
+        knob_units='m^-3', matched_knob_values=dict.fromkeys(knobs, 0.))
     return knobs
 
 

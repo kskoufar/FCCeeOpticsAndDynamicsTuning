@@ -1,5 +1,10 @@
 """Exercise the constructor's save cell and reload the files it produces."""
 
+import base64
+import gzip
+import hashlib
+import json
+from itertools import product
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -12,6 +17,18 @@ import yaml
 from constructor_cells import run_cells, run_loading_cells, settings_namespace
 import errors
 import lattice_io
+
+
+def read_report(path):
+    """Read the same self-contained JSON data as the offline viewer."""
+    html = path.read_text(encoding='utf-8')
+    data = html.split('<script type="application/json" id="data">')[1].split('</script>')[0]
+    beams = json.loads(data)
+    for beam in beams:
+        beam['metadata'] = json.loads(gzip.decompress(base64.b64decode(beam['metadata'])))
+        for file in beam['files']:
+            assert file['sha256'] == hashlib.sha256((path.parent / file['name']).read_bytes()).hexdigest()
+    return {beam['beam']: beam for beam in beams}
 
 
 def beam_beam_lens(strength):
@@ -61,7 +78,12 @@ def test_save_and_reload_prepared_line(tmp_path, monkeypatch, collisions, bores_
     parameters_name = 'prepared_machine_parameters_study.v2.yaml' if collisions else 'prepared_machine_parameters.yaml'
     assert ns['lattice_path'] == folder / ns['OUTPUT_FILE']
     assert ns['parameters_path'] == folder / parameters_name
-    assert set(folder.iterdir()) == {ns['lattice_path'], ns['parameters_path']}
+    report_name = 'FCCee_lattice_metadata_study.v2.html' if collisions else 'FCCee_lattice_metadata.html'
+    assert ns['metadata_path'] == folder / report_name
+    assert set(folder.iterdir()) == {ns['lattice_path'], ns['parameters_path'], ns['metadata_path']}
+    reported = read_report(ns['metadata_path'])['p']['metadata']
+    assert reported['tuning_errors'].pop('knobs') == ['on_error_field']
+    assert reported == line.metadata
     info = yaml.safe_load(ns['parameters_path'].read_text())
     assert info['input_files']['lattice'] == str(ns['model_path'])
     assert info['input_files']['strengths'] == 'optics_z.json'
@@ -122,6 +144,186 @@ def test_save_disabled():
     run_cells({'OUTPUT_FILE': None}, 18)
 
 
+@pytest.mark.parametrize('flags', product((False, True), repeat=4))
+def test_metadata_switches_only_filter_the_saved_json(tmp_path, monkeypatch, flags):
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    ns = settings_namespace()
+    line = xt.Line(elements={'q': xt.Quadrupole(length=1.)})
+    line['trim'] = .03
+    line.ref['q'].k1 = .1 + line.vars['trim']
+    metadata = {
+        'magnets_by_family': {'Q': [{'elements': ['q']}]},
+        'correction_knobs': {'tunes': {'strength_variables': ['kq'], 'knob_names': ['trim']}},
+        'tuning_errors': {'seed': 12345, 'magnets': {'q': {'alignment': {'shift_x': .0001}}}},
+        'nominal_fields': {'q': {'initial_strength': .1}},
+    }
+    assert ns['SAVE_METADATA'] == dict.fromkeys(metadata, True)
+    line.metadata.update(metadata)
+    settings = dict(zip(metadata, flags))
+    params = dict(rf_cavities=[], rf_frequency=400e6, rf_voltage=150e6)
+    inputs = lattice_io.LatticeInputs('p', 'z_p', 'line.json', None, None, None)
+    ns.update(line=line, inputs=inputs, machine_parameters=params, matched_beam_parameters=params,
+              SAVE_METADATA=settings, ramp_result=None)
+    run_cells(ns, 18)
+    kept = {key: value for key, value in metadata.items() if settings[key]}
+    restored = xt.load(ns['lattice_path'])
+    assert restored.metadata == kept
+    restored['trim'] = .2
+    assert restored['q'].k1 == pytest.approx(.3)
+    assert line.metadata == metadata
+    assert lattice_io.read_yaml(ns['parameters_path'])['error_seed'] == 12345
+    report = read_report(ns['metadata_path'])['p']
+    assert report['metadata']['tuning_errors'].pop('counts') == {}  # This fixture has no category.
+    assert report['metadata'] == metadata
+    assert report['saved'] == list(kept)
+
+
+@pytest.mark.parametrize('keep_errors', [False, True])
+def test_error_knobs_are_rebuilt_from_variables_for_the_report(tmp_path, monkeypatch, keep_errors):
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    line = xt.Line(elements={'q': xt.Quadrupole(length=1., k1=.3)})
+    line['trim'] = .1
+    line['relative_part'] = .5
+    rules = [dict(elements='q', error_type='k1', reference='live', systematic=.1, switch='relative_part')]
+    errors.install_magnet_field_errors(line, errors.sample_field_errors(line, rules))
+    data = line.metadata['tuning_errors']
+    assert 'knobs' not in data
+    expected = sorted([name for name in line.vars.keys() if name.startswith('on_error_')] + ['relative_part'])
+    assert 'on_error_field' in expected
+    assert errors.error_knob_names(line) == expected
+
+    data['knobs'] = ['stale_name']  # An older line with an outdated list.
+    path, _ = lattice_io.save_prepared_lattice(
+        line, 'study.json.gz', dict(model='test', mode='z'), save_metadata={'tuning_errors': keep_errors})
+    report = read_report(path.parent / 'FCCee_lattice_metadata_study.html')['']
+    assert report['metadata']['tuning_errors']['knobs'] == expected
+    assert data['knobs'] == ['stale_name']
+    loaded = xt.load(path)
+    assert ('tuning_errors' in loaded.metadata) == keep_errors
+    assert 'knobs' not in loaded.metadata.get('tuning_errors', {})
+    if keep_errors:
+        assert errors.error_knob_names(loaded) == expected
+    assert loaded['relative_part'] == .5
+    loaded['on_error_field'] = 1.
+    assert loaded.get_table(attr=True)['k1l', 'q'] == pytest.approx(.315)
+    loaded['relative_part'] = 0.
+    assert loaded.get_table(attr=True)['k1l', 'q'] == pytest.approx(.3)
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+@pytest.mark.parametrize('keep_errors', [False, True])
+def test_trim_names_are_expanded_for_the_report_and_reuse(tmp_path, monkeypatch, legacy, keep_errors):
+    from test_sextupole_trim_errors import make_model
+
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    line, definitions, mapping = make_model(install_static=False)
+    rows = errors.install_sextupole_trim_errors(line, definitions, mapping)
+    data = line.metadata['tuning_errors']
+    compact, = data['sextupole_trim_errors']
+    full = dict(calibration=compact['calibration'], reference_rigidity_T_m=compact['reference_rigidity_T_m'],
+                elements=rows)
+    if legacy:
+        data['sextupole_trim_errors'] = [full]
+    before = json.dumps(data)
+    path, _ = lattice_io.save_prepared_lattice(
+        line, 'study.json.gz', dict(model='test', mode='z'), save_metadata={'tuning_errors': keep_errors})
+    assert json.dumps(data) == before
+    report = read_report(path.parent / 'FCCee_lattice_metadata_study.html')['']
+    assert report['metadata']['tuning_errors']['sextupole_trim_errors'] == [full]
+    loaded = xt.load(path)
+    assert ('tuning_errors' in loaded.metadata) == keep_errors
+    for row in rows:
+        assert all(row[key] in loaded.vars for key in ('current_A', 'excitation', 'b1', 'a4'))
+    if keep_errors:
+        assert loaded.metadata['tuning_errors']['sextupole_trim_errors'] == [compact]
+        assert errors.install_sextupole_trim_errors(loaded, definitions, mapping) == rows
+
+
+@pytest.mark.parametrize('keep_errors', [False, True])
+def test_magnet_counts_are_rebuilt_for_the_report_only(tmp_path, monkeypatch, keep_errors):
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    line = xt.Line(elements={name: xt.Quadrupole(length=1.) for name in ('q1', 'q2', 'q3')})
+    mapping = {'Q': [dict(category='arc_quadrupole', elements=['q1', 'q2']),
+                     dict(category='straight_quadrupole', elements=['q3'])]}
+    for seed, names in [(11, ['q1']), (22, ['q1', 'q2', 'q3'])]:
+        recipe = dict(TRUNCATION=2.5, MAGNET_MISALIGNMENT_ERRORS=[
+            dict(elements=names, axes=dict(shift_x=dict(random_sigma=150e-6)))])
+        samples = errors.sample_errors(line, recipe, mapping, seed=seed)
+        errors.install_magnet_misalignment_errors(line, samples)
+        assert samples['selection_counts']['MAGNET_MISALIGNMENT_ERRORS'][0]['count'] == len(names)
+        assert 'counts' not in line.metadata['tuning_errors']
+
+    # A stale count on an older working line must neither be trusted nor changed by export.
+    line.metadata['tuning_errors']['counts'] = {'arc_quadrupole': 99}
+    path, _ = lattice_io.save_prepared_lattice(
+        line, 'study.json.gz', dict(model='test', mode='z'), save_metadata={'tuning_errors': keep_errors})
+    assert line.metadata['tuning_errors']['counts'] == {'arc_quadrupole': 99}
+    report = read_report(path.parent / 'FCCee_lattice_metadata_study.html')['']
+    assert report['metadata']['tuning_errors']['counts'] == {'arc_quadrupole': 2, 'straight_quadrupole': 1}
+    restored = xt.load(path)
+    assert ('tuning_errors' in restored.metadata) == keep_errors
+    if keep_errors:
+        saved = restored.metadata['tuning_errors']
+        assert 'counts' not in saved
+        assert len(saved['magnets']['q1']['alignment']['shift_x']['contributions']) == 2
+
+
+def test_empty_girders_disappear_on_export_and_can_be_installed_after_reload(tmp_path, monkeypatch):
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    line = xt.Line(elements={'q': xt.Quadrupole(length=1.), 's': xt.Sextupole(length=.2)})
+    mapping = {'Q': [dict(category='arc_quadrupole', elements=['q'])],
+               'S': [dict(category='arc_sextupole', elements=['s'])]}
+    recipe = dict(TRUNCATION=2.5, MAGNET_MISALIGNMENT_ERRORS=[
+        dict(elements=['q'], axes=dict(shift_x=dict(systematic=10e-6)))])
+    data = errors.install_errors(line, recipe, mapping, seed=11)
+    assert 'girders' not in data
+    data['girders'] = {}  # An older prepared line.
+    params = dict(model='test', mode='z')
+    path, _ = lattice_io.save_prepared_lattice(line, 'study.json.gz', params)
+    report = path.parent / 'FCCee_lattice_metadata_study.html'
+    assert data['girders'] == {}
+    assert 'girders' not in read_report(report)['']['metadata']['tuning_errors']
+    loaded = xt.load(path)
+    assert 'girders' not in loaded.metadata['tuning_errors']
+
+    support = dict(TRUNCATION=2.5, GIRDER_MISALIGNMENT_ERRORS=dict(shift_x=dict(systematic=20e-6)))
+    samples = errors.sample_errors(loaded, support, mapping, seed=22)
+    errors.install_girder_misalignment_errors(loaded, samples)
+    girders = loaded.metadata['tuning_errors']['girders']
+    assert girders['q']['shift_x']['systematic'] == 20e-6
+    lattice_io.save_prepared_lattice(loaded, 'study.json.gz', params)
+    assert read_report(report)['']['metadata']['tuning_errors']['girders'] == girders
+    restored = xt.load(path)
+    assert restored.metadata['tuning_errors']['girders'] == girders
+    assert restored['q'].shift_x == restored['s'].shift_x == 0.
+    restored['on_error_girder'] = 1.
+    assert restored['q'].shift_x == restored['s'].shift_x == 20e-6
+
+
+def test_resave_keeps_custom_metadata_and_escapes_html(tmp_path, monkeypatch):
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    params = dict(model='model', mode='z', line_name='</script><b>line</b>')
+    line = xt.Line(elements={'ip': xt.Marker()})
+    line.metadata.update(tuning_errors={'seed': 7}, custom={'name': 'β'})
+    lattice, _ = lattice_io.save_prepared_lattice(line, 'study.json', params, save_metadata={'tuning_errors': False})
+    report = lattice.parent / 'FCCee_lattice_metadata_study.html'
+    assert params['line_name'] not in report.read_text()
+    assert xt.load(lattice).metadata == {'custom': {'name': 'β'}}
+    assert read_report(report)['']['metadata'] == line.metadata
+    lattice_io.save_prepared_lattice(line, 'study.json', params)
+    assert xt.load(lattice).metadata == line.metadata
+    assert read_report(report)['']['saved'] == list(line.metadata)
+
+
+@pytest.mark.parametrize('settings', [{'correction_knob': True}, {'tuning_errors': 'False'}, False])
+def test_invalid_metadata_settings_fail_before_writing(tmp_path, monkeypatch, settings):
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    line = xt.Line(elements={'ip': xt.Marker()})
+    with pytest.raises(ValueError, match='SAVE_METADATA'):
+        lattice_io.save_prepared_lattice(line, 'study.json', dict(model='m', mode='z'), save_metadata=settings)
+    assert not list(tmp_path.iterdir())
+
+
 def test_saved_line_rebuilds_both_reports_from_the_magnets(model_input, tmp_path, monkeypatch):
     monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
     ns = run_loading_cells(LOCAL_MODEL=model_input)
@@ -150,6 +352,291 @@ def test_saved_line_rebuilds_both_reports_from_the_magnets(model_input, tmp_path
     assert 'misalignment_error_summary' not in restored.metadata['tuning_errors']
 
 
+@pytest.mark.parametrize('layout', ['history', 'both', 'top_level'])
+@pytest.mark.parametrize('keep_errors', [False, True])
+def test_first_seed_and_installation_history_on_export(tmp_path, monkeypatch, layout, keep_errors):
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    line = xt.Line(elements={'q': xt.Quadrupole(length=1.)})
+    first = dict(source='first.yaml', seed=11, reference_radius_m=.01, gaussian_cut=2.5)
+    second = dict(source='extra.yaml', seed=22, reference_radius_m=None, gaussian_cut=3.)
+    history = [first] if layout == 'top_level' else [first, second]
+    metadata = {'installations': history} if layout != 'top_level' else {}
+    if layout != 'history':
+        metadata.update(first)
+    if layout == 'both':
+        metadata['seed'] = 99  # A stale duplicate must not override the recorded installation.
+    line.metadata['tuning_errors'] = metadata
+    before = json.dumps(metadata)
+    inputs = lattice_io.LatticeInputs('p', 'z_p', 'line.json', None, None, None)
+    params = dict(rf_cavities=[], rf_frequency=400e6, rf_voltage=150e6)
+    records = lattice_io.build_run_parameters({'p': (line, params, params)}, 'test', 'z', inputs, None)
+    paths = lattice_io.save_prepared_lattices('study.json.gz', records, save_metadata={'tuning_errors': keep_errors})
+    path, yaml_path = paths['p']
+    assert lattice_io.read_yaml(yaml_path)['error_seed'] == 11
+    assert json.dumps(metadata) == before
+    report = read_report(path.parent / 'FCCee_lattice_metadata_study.html')['p']
+    assert report['metadata']['tuning_errors'] == {'installations': history}
+    restored = xt.load(path)
+    assert ('tuning_errors' in restored.metadata) == keep_errors
+    if keep_errors:
+        assert restored.metadata['tuning_errors'] == {'installations': history}
+
+
+@pytest.mark.parametrize('keep_errors', [False, True])
+def test_old_field_settings_keep_their_indices_on_export(tmp_path, monkeypatch, keep_errors):
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    line = xt.Line(elements={'q': xt.Quadrupole(length=1., k1=.25)})
+    recipe = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01), FIELD_ERRORS=[
+        dict(name='arc_quad', elements=['q'], harmonics=dict(b2=dict(random_sigma=.01),
+                                                             a3=dict(systematic=.001)))])
+    errors.install_errors(line, recipe, {}, seed=7)
+    data = line.metadata['tuning_errors']
+    settings = data['field_settings']
+    draw, = data['magnets']['q']['field_errors']['a3']
+    assert draw['setting'] == 1
+    assert settings[1]['prescription_index'] == 0 and settings[1]['prescription_name'] == 'arc_quad'
+    assert settings[1]['harmonic'] == 'a3' and settings[1]['reference_radius_m'] == .01
+    rows = errors.get_field_error_summary(line)
+    assert rows[1]['definition'] == 0 and rows[1]['name'] == 'arc_quad'
+
+    old = dict(harmonic='error_type', prescription_name='name',
+               prescription_index='definition', reference_radius_m='reference_radius')
+    legacy = [{old.get(k, k): v for k, v in setting.items()} for setting in settings]
+    data['field_settings'] = legacy
+    assert errors.get_field_error_summary(line) == rows
+    path, _ = lattice_io.save_prepared_lattice(
+        line, 'study.json.gz', dict(model='test', mode='z'), save_metadata={'tuning_errors': keep_errors})
+    report = read_report(path.parent / 'FCCee_lattice_metadata_study.html')['']
+    reported = report['metadata']['tuning_errors']
+    assert reported['field_settings'] == settings
+    assert reported['magnets']['q']['field_errors']['a3'][0]['setting'] == 1
+    assert 'error_type' in data['field_settings'][1]
+    loaded = xt.load(path)
+    assert ('tuning_errors' in loaded.metadata) == keep_errors
+    if keep_errors:
+        assert loaded.metadata['tuning_errors']['field_settings'] == settings
+        assert errors.get_field_error_summary(loaded) == rows
+
+
+@pytest.mark.parametrize('keep_errors', [False, True])
+def test_field_references_survive_changes_in_excitation(tmp_path, monkeypatch, keep_errors):
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    line = xt.Line(elements={'q': xt.Quadrupole(length=1., k1=.25)})
+    rule = dict(elements='q', error_type='b3', reference='live', units='1e-4', systematic=2.)
+    for strength, draw in [(.25, -1.), (.5, 3.)]:
+        line['q'].k1 = strength
+        samples = errors.sample_field_errors(line, [rule], reference_radius=.01)
+        samples['magnets']['q']['field_errors']['b3'][0]['random'] = draw
+        errors.install_magnet_field_errors(line, samples)
+    line['q'].k1 = .75
+    magnet = line.metadata['tuning_errors']['magnets']['q']
+    first, second = magnet['field_errors']['b3']
+    assert magnet['field_reference_strength'] == .25
+    assert set(first) == {'setting', 'random'}
+    assert set(second) == {'setting', 'random', 'reference_strength'}
+    assert second['reference_strength'] == .5
+
+    path, _ = lattice_io.save_prepared_lattice(
+        line, 'study.json.gz', dict(model='test', mode='z'),
+        save_metadata={'tuning_errors': keep_errors, 'nominal_fields': False})
+    report = read_report(path.parent / 'FCCee_lattice_metadata_study.html')['']
+    reported = report['metadata']['tuning_errors']['magnets']['q']
+    assert 'field_reference_strength' not in reported
+    rows = reported['field_errors']['b3']
+    assert [r['reference_strength'] for r in rows] == [.25, .5]
+    assert [r['systematic_integrated'] for r in rows] == pytest.approx([.01, .02])
+    assert [r['random_integrated'] for r in rows] == pytest.approx([-.005, .03])
+    assert 'systematic_integrated' not in first and 'random_integrated' not in second
+    restored = xt.load(path)
+    assert 'nominal_fields' not in restored.metadata
+    assert ('tuning_errors' in restored.metadata) == keep_errors
+    if keep_errors:
+        assert restored.metadata['tuning_errors']['magnets']['q'] == magnet
+        summary = errors.get_field_error_summary(restored)
+        assert [row['reference_strength'] for row in summary] == [.25, .5]
+        assert [row['random_integrated'] for row in summary] == pytest.approx([-.005, .03])
+    restored['on_error_field'] = 1.
+    assert restored.get_table(attr=True)['k2l', 'q'] == pytest.approx(.09)
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+@pytest.mark.parametrize('keep_errors', [False, True])
+def test_magnet_alignment_shares_one_prescription_on_export(tmp_path, monkeypatch, legacy, keep_errors):
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    line = xt.Line(elements={'q': xt.Quadrupole(length=1.)})
+    mapping = {'Q': [dict(category='arc_quadrupole', elements=['q'])]}
+    recipe = dict(TRUNCATION=2.5, MAGNET_MISALIGNMENT_ERRORS=[dict(
+        name='arc_quadrupole', elements=['q'],
+        axes=dict(shift_x=dict(random_sigma=150e-6), rot_s_rad=dict(random_sigma=100e-6)))])
+    samples = errors.sample_errors(line, recipe, mapping)
+    errors.install_magnet_misalignment_errors(line, samples)
+    full = samples['magnets']['q']['alignment']
+    draws = {axis: term['random'] for axis, term in full.items()}
+    compact = dict(prescription_index=0, random=draws)
+    magnet = line.metadata['tuning_errors']['magnets']['q']
+    assert magnet['alignment'] == compact
+    if legacy:
+        magnet['alignment'] = {axis: dict(definition=0, random=draw) for axis, draw in draws.items()}
+    before = json.dumps(line.metadata)
+    assert errors.expanded_alignment(magnet) == full
+    path, _ = lattice_io.save_prepared_lattice(
+        line, 'study.json.gz', dict(model='test', mode='z'), save_metadata={'tuning_errors': keep_errors})
+    assert json.dumps(line.metadata) == before
+    report = read_report(path.parent / 'FCCee_lattice_metadata_study.html')['']
+    assert report['metadata']['tuning_errors']['magnets']['q']['alignment'] == full
+    restored = xt.load(path)
+    assert ('tuning_errors' in restored.metadata) == keep_errors
+    if keep_errors:
+        saved = restored.metadata['tuning_errors']['magnets']['q']
+        assert saved['alignment'] == compact
+        assert errors.expanded_alignment(saved) == full
+    restored['on_error_alignment'] = 1.
+    assert restored['q'].shift_x == draws['shift_x']
+    assert restored['q'].rot_s_rad_no_frame == draws['rot_s_rad']
+
+
+@pytest.mark.parametrize('keep_errors', [False, True])
+def test_alignment_defaults_are_explicit_in_the_report_only(tmp_path, monkeypatch, keep_errors):
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    line = xt.Line(elements={'q': xt.Quadrupole(length=1.)})
+    mapping = {'Q': [dict(category='arc_quadrupole', elements=['q'])]}
+    recipe = dict(TRUNCATION=2.5, MAGNET_MISALIGNMENT_ERRORS=[
+        dict(name='arc_quadrupole', elements=['q'], axes=dict(shift_x=dict(random_sigma=150e-6))),
+        dict(name='survey_offset', elements=['q'], axes=dict(shift_y=dict(systematic=-20e-6)))])
+    samples = errors.sample_errors(line, recipe, mapping)
+    errors.install_magnet_misalignment_errors(line, samples)
+    expected = samples['magnets']['q']['alignment']
+    compact = line.metadata['tuning_errors']['magnets']['q']['alignment']
+    assert compact['shift_x'] == dict(definition=0, random=expected['shift_x']['random'])
+    assert compact['shift_y'] == expected['shift_y']
+    assert expected['shift_x']['name'] == 'arc_quadrupole' and expected['shift_x']['systematic'] == 0.
+
+    path, _ = lattice_io.save_prepared_lattice(
+        line, 'study.json.gz', dict(model='test', mode='z'), save_metadata={'tuning_errors': keep_errors})
+    report = read_report(path.parent / 'FCCee_lattice_metadata_study.html')['']
+    reported = report['metadata']['tuning_errors']['magnets']['q']['alignment']
+    assert reported == expected
+    assert list(reported['shift_x']) == list(expected['shift_x'])
+    restored = xt.load(path)
+    assert ('tuning_errors' in restored.metadata) == keep_errors
+    if keep_errors:
+        assert restored.metadata['tuning_errors']['magnets']['q']['alignment'] == compact
+        assert errors.get_misalignment_error_summary(restored) == [
+            dict(element_name='q', axis=axis, **term) for axis, term in expected.items()]
+    assert set(compact['shift_x']) == {'definition', 'random'}
+    restored['on_error_alignment'] = 1.
+    assert restored['q'].shift_x == expected['shift_x']['random']
+    assert restored['q'].shift_y == -20e-6
+
+
+@pytest.mark.parametrize('keep_errors', [False, True])
+@pytest.mark.parametrize('legacy', [False, True])
+def test_bpm_prescription_is_shared_on_export(tmp_path, monkeypatch, keep_errors, legacy):
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    line = xt.Line(elements={'q': xt.Quadrupole(length=1.), 'bpm_q': xt.Marker()})
+    recipe = dict(TRUNCATION=2.5, BPM_READOUT_ERRORS=[
+        dict(name='arc', elements=['q'], axes=dict(shift_x=dict(random_sigma=40e-6),
+             shift_y=dict(random_sigma=20e-6, systematic=-2e-6), rot_s_rad=dict(random_sigma=500e-6)))])
+    draws = errors.sample_errors(line, recipe, {}, seed=42)
+    errors.install_bpm_readout_errors(line, draws)
+    samples = line.metadata['tuning_errors']['bpm_samples']
+    expected = dict(prescription_index=0, prescription_name='arc',
+                    random={axis: term['random'] for axis, term in draws['bpm_samples']['bpm_q'].items()},
+                    systematic={'shift_y': -2e-6})
+    assert samples['bpm_q'] == expected
+    full = errors.expanded_bpm_sample(expected)
+    for axis, value in full.items():
+        assert value == dict(definition=0, name='arc', systematic=-2e-6 if axis == 'shift_y' else 0.,
+                             random=expected['random'][axis])
+    variables = {'bpm_q': {axis: 'err_bpm_q_' + axis for axis in full}}
+    assert 'bpm_alignment_variables' not in line.metadata['tuning_errors']
+    if legacy:
+        samples['bpm_q'] = full
+        line.metadata['tuning_errors']['bpm_alignment_variables'] = variables
+    before = json.dumps(line.metadata)
+    path, _ = lattice_io.save_prepared_lattice(
+        line, 'study.json.gz', dict(model='test', mode='z'), save_metadata={'tuning_errors': keep_errors})
+    assert samples['bpm_q'] == (full if legacy else expected)
+    assert json.dumps(line.metadata) == before
+    report = read_report(path.parent / 'FCCee_lattice_metadata_study.html')['']
+    assert report['metadata']['tuning_errors']['bpm_samples']['bpm_q'] == expected
+    assert report['metadata']['tuning_errors']['bpm_alignment_variables'] == variables
+    loaded = xt.load(path)
+    assert ('tuning_errors' in loaded.metadata) == keep_errors
+    assert 'bpm_alignment_variables' not in loaded.metadata.get('tuning_errors', {})
+    assert errors.get_bpm_alignment_variables(loaded) == (variables if keep_errors else {})
+    loaded['on_error_bpm'] = 1.
+    for axis, value in full.items():
+        assert loaded['err_bpm_q_' + axis] == value['systematic'] + value['random']
+    if keep_errors:
+        stored = loaded.metadata['tuning_errors']['bpm_samples']
+        assert stored['bpm_q'] == expected
+        errors.install_errors(loaded, recipe, {}, seed=43)
+        assert errors.get_bpm_alignment_variables(loaded) == variables
+        assert 'bpm_alignment_variables' not in loaded.metadata['tuning_errors']
+        for axis, value in full.items():
+            first, second = stored['bpm_q'][axis]['contributions']
+            assert first == value and second['seed'] == 43
+
+
+def test_bpm_export_keeps_custom_and_survey_only_connections(tmp_path, monkeypatch):
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    line = xt.Line(elements={'q': xt.Quadrupole(length=1.), 'bpm_q': xt.Marker(),
+                             'r': xt.Quadrupole(length=1.), 'bpm_r': xt.Marker(), 'bpm_s': xt.Marker()})
+    recipe = dict(TRUNCATION=2.5, BPM_READOUT_ERRORS=[
+        dict(elements=['q', 'r'], axes=dict(shift_x=dict(systematic=5e-6)))])
+    errors.install_errors(line, recipe, {})
+    line['custom_x'] = 7e-6
+    line['err_bpm_s_shift_y'] = 9e-6
+    extra = {'bpm_r': {'shift_x': 'custom_x'}, 'bpm_s': {'shift_y': 'err_bpm_s_shift_y'}}
+    full = {'bpm_q': {'shift_x': 'err_bpm_q_shift_x'}, **extra}
+    line.metadata['tuning_errors']['bpm_alignment_variables'] = full
+    path, _ = lattice_io.save_prepared_lattice(line, 'study.json.gz', dict(model='test', mode='z'))
+    report = read_report(path.parent / 'FCCee_lattice_metadata_study.html')['']
+    assert report['metadata']['tuning_errors']['bpm_alignment_variables'] == full
+    assert line.metadata['tuning_errors']['bpm_alignment_variables'] == full
+    loaded = xt.load(path)
+    assert loaded.metadata['tuning_errors']['bpm_alignment_variables'] == extra
+    assert errors.get_bpm_alignment_variables(loaded) == full
+    loaded['on_error_bpm'] = 1.
+    assert errors.get_bpm_alignment(loaded) == {
+        'bpm_q': {'shift_x': 5e-6}, 'bpm_r': {'shift_x': 7e-6}, 'bpm_s': {'shift_y': 9e-6}}
+    errors.install_errors(loaded, recipe, {}, seed=93)
+    assert loaded['err_bpm_q_shift_x'] == pytest.approx(10e-6)
+    assert loaded['custom_x'] == pytest.approx(12e-6)
+    assert errors.get_bpm_alignment_variables(loaded) == full
+
+
+@pytest.mark.parametrize('keep_knobs', [False, True])
+def test_magnet_lists_are_only_in_the_report(model_input, tmp_path, monkeypatch, keep_knobs):
+    monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
+    ns = run_loading_cells(LOCAL_MODEL=model_input)
+    run_cells(ns, 4, 'local circuits', 6)
+    line = ns['line']
+    line.append('hcor_qf2a.0', xt.Multipole(knl=[0.]))
+    run_cells(ns, 8)
+    records = line.metadata['correction_knobs']
+    for group in [records['orbit']['x'], records['orbit']['y'], records['optics'],
+                  records['coupling'], records['second_order_chrom']]:
+        assert not {'correctors', 'quadrupoles', 'magnet_groups',
+                    'element_groups', 'quadrupole_groups'}.intersection(group)
+    path, _ = lattice_io.save_prepared_lattice(
+        line, 'study.json.gz', dict(model=ns['MODEL'], mode=ns['MODE']),
+        save_metadata={'correction_knobs': keep_knobs})
+    loaded = xt.load(path, with_progress=False)
+    assert ('correction_knobs' in loaded.metadata) == keep_knobs
+    report = read_report(path.parent / 'FCCee_lattice_metadata_study.html')['']
+    assert report['metadata'] == line.metadata
+    rows = report['connections']
+    assert dict(rows['orbit'])['orbit_corr_hcor_qf2a.0_x'] == ['hcor_qf2a.0']
+    assert dict(rows['optics'])['dk1_corr_optics_qf2a.0'] == ['qf2a.0']
+    assert dict(rows['coupling'])['dk1sl_coupling_sf1a.0'] == ['sf1a.0']
+    assert 'qf2a.0' in dict(rows['second_order_chrom'])['dko_arc_f']
+    if keep_knobs:
+        assert loaded.metadata['correction_knobs'] == records
+        assert lattice_io.metadata_report.magnet_connections(loaded) == lattice_io.metadata_report.magnet_connections(line)
+
+
 @pytest.mark.parametrize('collisions', [False, True])
 @pytest.mark.parametrize('separate_files', [False, True])
 def test_save_both_beams_with_their_own_parameters(tmp_path, monkeypatch, collisions, separate_files):
@@ -166,6 +653,7 @@ def test_save_both_beams_with_their_own_parameters(tmp_path, monkeypatch, collis
               matched_beam_parameters=matched, opposing_beam_parameters=electron)
     for key, charge in [('line', 1), ('opposing_beam_line', -1)]:
         ring = xt.Line(elements={'ip': xt.Marker()})
+        ring.metadata['tuning_errors'] = {'seed': 10 + charge}
         ring.particle_ref = xt.Particles(q0=charge, mass0=xt.ELECTRON_MASS_EV, p0c=45.6e9)
         if collisions:
             ring.append('beambeam_ip', beam_beam_lens(0.))
@@ -181,14 +669,20 @@ def test_save_both_beams_with_their_own_parameters(tmp_path, monkeypatch, collis
     run_cells(ns, 4)
     lattice_io.write_yaml(ns['circuits_path'], {})
     lattice_io.write_yaml(ns['opposing_beam_circuits_path'], {})
+    ns['SAVE_METADATA']['tuning_errors'] = False
     run_cells(ns, 'local circuits', 16, 18)
+    report = read_report(ns['metadata_path'])
+    assert set(report) == {'p', 'e'}
     for beam, other, charge, own_file, other_file, length in [
             ('p', 'e', 1, 'positron.json', 'electron.json', .012 if collisions else .01),
             ('e', 'p', -1, 'electron.json', 'positron.json', .023 if collisions else .02)]:
         lattice, parameters = ns['saved_paths'][beam]
         assert lattice.name == f'prepared_lattice_{beam}.json.gz'
         assert parameters.name == f'prepared_machine_parameters_{beam}.yaml'
-        assert xt.load(lattice).particle_ref.q0 == charge
+        restored = xt.load(lattice)
+        assert restored.particle_ref.q0 == charge
+        assert 'tuning_errors' not in restored.metadata
+        assert report[beam]['metadata']['tuning_errors'] == {'seed': 10 + charge}
         info = lattice_io.read_yaml(parameters)
         assert info['line_name'] == f'z_{beam}'
         if separate_files:
@@ -209,25 +703,26 @@ def test_save_both_beams_with_their_own_parameters(tmp_path, monkeypatch, collis
             assert info['beam_beam']['collisions'] is False
 
 
-def test_failed_electron_save_restores_both_beams(tmp_path, monkeypatch):
+@pytest.mark.parametrize('failed_file', ['study_e.json', 'FCCee_lattice_metadata_study.html'])
+def test_failed_save_restores_both_beams_and_report(tmp_path, monkeypatch, failed_file):
     monkeypatch.setattr(lattice_io, 'PROJECT_ROOT', tmp_path)
     record = dict(model='model', mode='z', beam_parameters={})
     line = xt.Line(elements={'ip': xt.Marker()})
     outputs = {beam: (line, dict(record, line_name=beam)) for beam in ('p', 'e')}
     paths = lattice_io.save_prepared_lattices('study.json', outputs)
-    previous = {path: path.read_bytes() for pair in paths.values() for path in pair}
+    previous = {path: path.read_bytes() for path in paths['p'][0].parent.iterdir()}
     replace = Path.replace
 
     def fail_last_file(source, target):
-        if target == paths['e'][0]:
-            raise OSError('failed to publish electron lattice')
+        if target.name == failed_file:
+            raise OSError('failed to publish output')
         return replace(source, target)
 
     line.metadata['revision'] = 2
     for _, params in outputs.values():
         params['revision'] = 2
     monkeypatch.setattr(Path, 'replace', fail_last_file)
-    with pytest.raises(OSError, match='electron lattice'):
+    with pytest.raises(OSError, match='failed to publish output'):
         lattice_io.save_prepared_lattices('study.json', outputs)
     assert {path: path.read_bytes() for path in paths['p'][0].parent.iterdir()} == previous
 
@@ -278,7 +773,7 @@ def test_failed_resave_preserves_previous_pair(tmp_path, monkeypatch):
     lattice, info = lattice_io.save_prepared_lattice(line, 'study.json', params)
     saved = lattice.read_bytes(), info.read_bytes()
 
-    def failed_write(line, path):
+    def failed_write(line, path, **kwargs):
         path.write_text('{')
         raise OSError('interrupted write')
 
@@ -300,8 +795,8 @@ def test_failed_json_replacement_keeps_outputs_consistent(tmp_path, monkeypatch,
     folder = tmp_path / 'prepared_lattices/model/z'
     previous = {}
     if existing_pair:
-        paths = lattice_io.save_prepared_lattice(line, 'study.json', params)
-        previous = {path: path.read_bytes() for path in paths}
+        lattice_io.save_prepared_lattice(line, 'study.json', params)
+        previous = {path: path.read_bytes() for path in folder.iterdir()}
 
     replace = Path.replace
 

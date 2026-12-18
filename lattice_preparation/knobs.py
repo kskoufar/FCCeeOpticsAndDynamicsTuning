@@ -240,6 +240,31 @@ def check_lattice_knobs(line, definitions, *, tune_type='additive', chromaticity
     return groups
 
 
+_LEGACY_STRENGTH_KEYS = {
+    'family_knobs': 'strength_variables',
+    'knobs': 'knob_names',
+    'type': 'operation',
+    'units': 'knob_units',
+    'nominal_values': 'matched_knob_values',
+    'nominal_switch_value': 'matched_switch_value',
+    'knob_by_family': 'knob_by_strength_variable',
+}
+
+
+def strength_knob_record(record):
+    """Read a tune or chromaticity record using the current keys, including on older lines."""
+    return {_LEGACY_STRENGTH_KEYS.get(key, key): value
+            for key, value in record.items() if key != 'role'}
+
+
+def _knobs_by_strength_variable(record):
+    """Pair strength variables in installation order, including knobs shared by several strengths."""
+    if 'knob_by_strength_variable' in record:
+        mapping = record['knob_by_strength_variable']
+        return {variable: mapping[variable] for variable in record.get('strength_variables', mapping)}
+    return dict(zip(record.get('strength_variables', ()), record.get('knob_names', ()), strict=True))
+
+
 def _installed_correction_commands(records):
     """Yield each recorded correction command, its group switch and its additive or scale mode."""
     switches = records.get('switches', {})
@@ -251,6 +276,10 @@ def _installed_correction_commands(records):
         elif group == 'custom':
             for name, command in record.items():
                 yield name, command['switch'], command['type']
+        elif group in ('tunes', 'chromaticity'):
+            entry = strength_knob_record(record)
+            for name in entry.get('knob_names', ()):
+                yield name, switches.get(name, switches.get(group)), entry.get('operation', 'additive')
         elif isinstance(record, dict):
             for name in record.get('knobs', ()):
                 # IP switches are recorded by command; ring switches are recorded by group.
@@ -292,11 +321,11 @@ def record_matched_settings(line):
     """Make the current tune and chromaticity controls the reference for subsequent corrections."""
     records = _knob_records(line)
     for group in ('tunes', 'chromaticity'):
-        entry = records[group]
-        entry['nominal_values'] = {name: float(line[name]) for name in entry['knobs']}
+        entry = records[group] = strength_knob_record(records[group])
+        entry['matched_knob_values'] = {name: float(line[name]) for name in entry['knob_names']}
         switch = records.get('switches', {}).get(group)
         if switch is not None and switch in line.vars:
-            entry['nominal_switch_value'] = float(line[switch])
+            entry['matched_switch_value'] = float(line[switch])
 
 
 def _dependencies(expr):
@@ -375,9 +404,9 @@ def _is_study_scale(line, target, term):
     family = target._key
     if isinstance(family, str) and family in line.vars and target == line.ref[family]:
         for group in ('tunes', 'chromaticity'):
-            entry = records.get(group, {})
-            if entry.get('type') == 'scale' and family in entry['family_knobs']:
-                names = entry.get('knob_by_family') or dict(zip(entry['family_knobs'], entry['knobs'], strict=True))
+            entry = strength_knob_record(records.get(group, {}))
+            if entry.get('operation') == 'scale' and family in entry.get('strength_variables', ()):
+                names = _knobs_by_strength_variable(entry)
                 coefficient = entry.get('coefficients', {}).get(str(target), (1, None))
                 return term == _command_term(line, names[family], 'scale', switches.get(group), coefficient)
     return False
@@ -736,29 +765,60 @@ def _needs_magnet_trim(line, name, knob, target, switch, recorded, prefix, sign=
                      'Start from the source lattice to install the requested control.')
 
 
-def _local_members(record, member_key):
-    """Read the command that drives each recorded magnet, including shared commands."""
-    groups = record.get('element_groups', record.get(member_key, []))
-    result = {}
-    for knob, members in zip(record.get('knobs', []), groups, strict=True):
-        for name in [members] if isinstance(members, str) else members:
-            result[name] = knob
-    return result
+def knob_magnet_groups(line, record):
+    """Return one list of magnets per knob, in knob order and then lattice order."""
+    # Older lines store the lists. A split skew coil must retain its physical grouping.
+    for key in ('element_groups', 'magnet_groups', 'quadrupole_groups'):
+        if key in record:
+            return record[key]
+    for key in ('correctors', 'quadrupoles'):
+        if key in record:
+            return [[name] for name in record[key]]
+    if not record.get('knobs'):
+        return []
+
+    field = record['field']
+    attr, bracket, subscript = field.partition('[')
+    index = int(subscript.rstrip(']')) if bracket else None
+    # Slices share the physical parent's field. Count it once, at its first placement.
+    table = line.get_table()
+    elements = list(dict.fromkeys(parent or name for name, parent in zip(line.element_names, table.parent_name)))
+    positions = {line.ref[name]: i for i, name in enumerate(elements)}
+    groups = []
+    for knob in record['knobs']:
+        if knob not in line.vars:
+            raise ValueError(f'Missing correction knob {knob}')
+        targets = set(line.ref[knob].xdeps.controlled_targets)
+        members = []
+        for ref in targets:
+            if ref not in positions:
+                continue
+            # A knob can also affect other fields through the error model.
+            target = getattr(ref, attr)
+            if index is not None:
+                target = target[index]
+            if target in targets:
+                members.append(positions[ref])
+        if not members:
+            raise ValueError(f'{knob} has no connected {field} on this line')
+        groups.append([elements[i] for i in sorted(members)])
+    return groups
 
 
-def _record_trims(line, record, member_key, selected, units, field):
-    """Record each command's physical hosts and any signed calibration weights."""
-    commands = {name: values[0] for name, values in selected.items()}
-    for name, knob in _local_members(record, member_key).items():
-        commands.setdefault(name, knob)
-    by_knob = {}
-    for name, knob in commands.items():
-        by_knob.setdefault(knob, []).append(name)
-    groups = list(by_knob.values())
-    record.update(knobs=list(by_knob), units=units, role='independent_field', field=field)
-    record[member_key] = groups if member_key == 'magnet_groups' else list(commands)
-    if any(len(group) > 1 for group in groups):
-        record['element_groups'] = groups
+def _local_members(line, record):
+    """Find the installed knob for each magnet when checking or extending a recipe."""
+    groups = knob_magnet_groups(line, record)
+    return {name: knob for knob, members in zip(record.get('knobs', []), groups, strict=True)
+            for name in members}
+
+
+def _record_trims(line, record, selected, units, field):
+    """Record knob order and any signed calibration weights. The line supplies the magnets."""
+    commands = [knob for knob, _, _ in selected.values()]
+    commands.extend(record.get('knobs', []))
+    record.update(knobs=list(dict.fromkeys(commands)), units=units, role='independent_field', field=field)
+    for key in ('correctors', 'quadrupoles', 'magnet_groups', 'element_groups'):
+        record.pop(key, None)
     for name, (_, sign, weight) in selected.items():
         if sign != 1 or weight is not None:
             record.setdefault('coefficients', {})[f'{line.ref[name]}.{field}'] = [sign, weight]
@@ -814,7 +874,7 @@ def _missing_orbit_correctors(line, layout, entries):
     return new_correctors
 
 
-def _orbit_planes(line, layout):
+def _orbit_planes(line, layout, recorded):
     """Read corrector directions from the lattice and from earlier quadrupole insertions."""
     prototype_plane = {'corrector_h': 'x', 'corrector_v': 'y'}
     planes = {name: prototype_plane.get(getattr(line.get(name), 'prototype', None))
@@ -823,13 +883,10 @@ def _orbit_planes(line, layout):
     for name, base in zip(line.element_names, getattr(layout, 'base_prototype', ())):
         if planes[name] is None:
             planes[name] = prototype_plane.get(base)
-    # Ideal correctors added at quadrupoles have their plane in the installation record.
-    records = line.metadata.get('correction_knobs', {})
-    added = set(records.get('added_correctors', []))
+    # Infer the plane of an inserted corrector from its installed kick.
+    added = set(line.metadata.get('correction_knobs', {}).get('added_correctors', []))
     if added:
-        orbit = records.get('orbit', {})
-        horizontal = set(orbit.get('x', {}).get('correctors', []))
-        vertical = set(orbit.get('y', {}).get('correctors', []))
+        horizontal, vertical = recorded['x'], recorded['y']
         for name in added.intersection(planes):
             if planes[name] is None and (name in horizontal) != (name in vertical):
                 planes[name] = 'x' if name in horizontal else 'y'
@@ -892,21 +949,22 @@ def install_orbit_knobs(line, definition=_DEFAULT_DEFINITION, *, at_all_quads=Fa
     # Plan missing magnets first; a knob conflict must leave the layout intact.
     layout = line.get_table()
     new_correctors = _missing_orbit_correctors(line, layout, entries) if at_all_quads else {}
-    planes = _orbit_planes(line, layout)
+    orbit = circuits.get('orbit', {})
+    recorded = {plane: _local_members(line, orbit.get(plane, {})) for plane in ('x', 'y')}
+    planes = _orbit_planes(line, layout, recorded)
     correctors = _orbit_knobs_by_plane(planes, entries, new_correctors)
     orbit_knobs = list(dict.fromkeys(knob for plane in correctors.values() for knob, _, _ in plane.values()))
     _check_local_names(line, orbit_knobs, switch, weights)
     missing = []
     for plane, field, sign in [('x', 'knl', -1), ('y', 'ksl', 1)]:
-        record = circuits.get('orbit', {}).get(plane, {})
-        recorded = _local_members(record, 'correctors')
         for name, (knob, coefficient, weight) in correctors[plane].items():
             target = None
             if name not in new_correctors:
                 if len(getattr(line[name], field)) == 0:
                     raise ValueError(f'{name} has no {field}[0] for orbit correction')
                 target = getattr(line.ref[name], field)[0]
-            if _needs_magnet_trim(line, name, knob, target, switch, recorded, 'orbit_corr_', sign * coefficient, weight):
+            if _needs_magnet_trim(line, name, knob, target, switch, recorded[plane],
+                                  'orbit_corr_', sign * coefficient, weight):
                 missing.append((name, knob, field, sign * coefficient, weight))
     if check_only:
         return orbit_knobs
@@ -933,11 +991,13 @@ def install_orbit_knobs(line, definition=_DEFAULT_DEFINITION, *, at_all_quads=Fa
     orbit = circuits.setdefault('orbit', {})
     for plane, members in correctors.items():
         field = 'knl[0]' if plane == 'x' else 'ksl[0]'
-        _record_trims(line, orbit.setdefault(plane, {}), 'correctors', members, 'rad', field)
-        setattr(line, f'steering_correctors_{plane}', orbit[plane]['correctors'])
+        _record_trims(line, orbit.setdefault(plane, {}), members, 'rad', field)
+        setattr(line, f'steering_correctors_{plane}', list(members | recorded[plane]))
     _record_switch(circuits, 'orbit', switch)
-    added = circuits.setdefault('added_correctors', [])
-    added.extend(name for name in new_correctors if name not in added)
+    if new_correctors:
+        # The field connections cannot tell which correctors were inserted during preparation.
+        added = circuits.setdefault('added_correctors', [])
+        added.extend(name for name in new_correctors if name not in added)
     return orbit_knobs
 
 
@@ -947,10 +1007,10 @@ def _install_magnet_knobs(line, definition, group, check_only):
         return _skip_section(group.upper())
     if group == 'optics':
         kind, field, units = 'Quadrupole', 'k1', 'm^-2'
-        member_key, prefix = 'quadrupoles', ('dk1_corr_optics_', 'dk1_corr_optimics_')
+        prefix = ('dk1_corr_optics_', 'dk1_corr_optimics_')
     else:
         kind, field, units = 'Sextupole', 'ksl[1]', 'm^-1'
-        member_key, prefix = 'magnet_groups', 'dk1sl_coupling_'
+        prefix = 'dk1sl_coupling_'
     records = line.metadata.get('correction_knobs', {})
     switch = definition.get('switch')
     previous_switch = records.get('switches', {}).get(group, switch)
@@ -962,7 +1022,7 @@ def _install_magnet_knobs(line, definition, group, check_only):
         for pieces in record.get('magnet_groups', []):
             if len(pieces) > 1:
                 raise ValueError(f'Cannot reinterpret a split-magnet coupling knob as independent trims: {pieces}')
-    recorded = _local_members(record, member_key)
+    recorded = _local_members(line, record)
     table = line.get_table()
     magnets = dict.fromkeys(table.env_name[table.element_type == kind])
     selected = {}
@@ -1004,7 +1064,7 @@ def _install_magnet_knobs(line, definition, group, check_only):
 
     records = _knob_records(line)
     _record_switch(records, group, switch)
-    _record_trims(line, records.setdefault(group, {}), member_key, selected, units, field)
+    _record_trims(line, records.setdefault(group, {}), selected, units, field)
     return names
 
 
@@ -1925,7 +1985,7 @@ def _family_variable(name, beam):
 
 
 def _install_family_knobs(line, definition, mode, check_only, *, group, units, beam=None):
-    """Connect family variables and save the names and nominal settings used by the correction workflow."""
+    """Connect strength variables and record the commands used for tunes or chromaticity."""
     records = line.metadata.get('correction_knobs', {})
     switch = definition.get('switch')
     targets = []
@@ -1950,15 +2010,13 @@ def _install_family_knobs(line, definition, mode, check_only, *, group, units, b
     if (names | {switch}).intersection(families):
         raise ValueError(f'{group} needs distinct knob, switch and family variable names')
 
-    saved = records.get(group, {})
-    registered = saved.get('knob_by_family')
-    if registered is None:
-        registered = dict(zip(saved.get('family_knobs', ()), saved.get('knobs', ()), strict=True))
+    saved = strength_knob_record(records.get(group, {}))
+    registered = _knobs_by_strength_variable(saved)
     old_switch = records.get('switches', {}).get(group, switch)
     if registered and old_switch != switch:
         raise ValueError(f'{group} already uses {old_switch}; requested {switch}. '
                          'Start from the source lattice to rename it.')
-    installed_mode = saved.get('type', 'additive')  # Upstream additive knobs have no recorded type.
+    installed_mode = saved.get('operation', 'additive')  # Older additive knobs have no recorded operation.
     if registered and installed_mode != mode:
         raise ValueError(f"Knobs in {group!r} are {installed_mode}, but the requested mode is {mode}. "
                          f"Use type='{installed_mode}' to reuse them.")
@@ -1985,16 +2043,18 @@ def _install_family_knobs(line, definition, mode, check_only, *, group, units, b
     records = _knob_records(line)
     _record_switch(records, group, switch)
     registered = {**registered, **families}
-    record = records.setdefault(group, {})
-    record.update(family_knobs=list(registered), knobs=list(dict.fromkeys(registered.values())),
-                  role='family_strength', type=mode, units=units if mode == 'additive' else '1')
-    if len(record['knobs']) != len(registered):
-        record['knob_by_family'] = registered
+    record = records[group] = strength_knob_record(records.get(group, {}))
+    record.update(strength_variables=list(registered), knob_names=list(dict.fromkeys(registered.values())),
+                  operation=mode, knob_units=units if mode == 'additive' else '1')
+    if len(record['knob_names']) != len(registered):
+        record['knob_by_strength_variable'] = registered
+    else:
+        record.pop('knob_by_strength_variable', None)
     if coefficients:
         record.setdefault('coefficients', {}).update({str(ref): list(pair) for ref, pair in coefficients.items()})
     if mode == 'scale' and switch is not None:
-        record.setdefault('nominal_switch_value', 1.)
-    nominal = record.setdefault('nominal_values', {})
+        record.setdefault('matched_switch_value', 1.)
+    nominal = record.setdefault('matched_knob_values', {})
     for name in names:
         nominal.setdefault(name, 0. if mode == 'additive' else 1.)
     return names
@@ -2061,7 +2121,7 @@ def install_second_order_chrom_knobs(line, definition=_DEFAULT_DEFINITION, *, fa
         registered = dict(zip(saved.get('family_knobs', []), saved.get('knobs', []), strict=True))
     else:
         registered = dict(registered)
-    groups = {knob: list(hosts) for knob, hosts in zip(saved.get('knobs', []), saved.get('quadrupole_groups', []), strict=True)}
+    installed = list(saved.get('knobs', []))
     table = line.get_table()
     quad_refs = {line.ref[n]: n for n in table.rows.match(element_type='Quadrupole').env_name}
     missing, selected, coefficients = [], set(), {}
@@ -2100,10 +2160,11 @@ def install_second_order_chrom_knobs(line, definition=_DEFAULT_DEFINITION, *, fa
             if existing and _depends_on(target._expr, line.ref[knob]):
                 raise ValueError(f'{name}: incompatible octupole connection to {knob}')
             missing.append((name, knob, weight))
-        if existing and not connected and (knob not in groups or family in registered):
+        if existing and not connected and (knob not in installed or family in registered):
             raise ValueError(f'{knob}: cannot verify the octupole connection to quadrupoles in {family}')
         registered[family] = knob
-        groups[knob] = list(dict.fromkeys([*groups.get(knob, []), *members]))
+        if knob not in installed:
+            installed.append(knob)
     if check_only:
         return names
 
@@ -2116,10 +2177,10 @@ def install_second_order_chrom_knobs(line, definition=_DEFAULT_DEFINITION, *, fa
         line.ref[name].knl[3] += term * line[name].length
     circuits = _knob_records(line)
     record = circuits.setdefault('second_order_chrom', {})
-    record.update(knobs=list(groups), family_knobs=list(registered),
-                  quadrupole_groups=list(groups.values()), units='m^-4',
+    record.pop('quadrupole_groups', None)
+    record.update(knobs=installed, family_knobs=list(registered), units='m^-4',
                   role='independent_field', field='knl[3]', per_length=True)
-    if len(groups) != len(registered):
+    if len(installed) != len(registered):
         record['knob_by_family'] = registered
     if coefficients:
         record.setdefault('coefficients', {}).update(coefficients)

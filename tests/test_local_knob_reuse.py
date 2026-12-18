@@ -233,3 +233,21 @@ def test_orbit_signs_and_live_weight_for_shared_horizontal_kick():
     assert line['h1'].knl[0] == -5.e-5
     assert line['h2'].knl[0] == 5.e-5
     assert line['v'].ksl[0] == 0.
+
+
+def test_recover_only_the_requested_field_in_knob_and_lattice_order(tmp_path):
+    line = xt.Line(elements={name: xt.Multipole() for name in ('a', 'b', 'c')})
+    recipe = dict(knobs=[
+        dict(knob_name='first', targets=[dict(elements='c', field='knl[0]')]),
+        dict(knob_name='shared', targets=[dict(elements={'b': 1, 'a': -1}, field='knl[0]')])])
+    knobs.install_orbit_knobs(line, recipe)
+    # The same knob also drives a vertical field, outside the horizontal orbit group.
+    line.ref['c'].ksl[0] += line.ref['shared']
+    path = tmp_path / 'orbit.json'
+    line.to_json(path)
+    restored = xt.load(path, with_progress=False)
+    record = restored.metadata['correction_knobs']['orbit']['x']
+    assert record['knobs'] == ['first', 'shared']
+    assert knobs.knob_magnet_groups(restored, record) == [['c'], ['a', 'b']]
+    assert 'correctors' not in record and 'element_groups' not in record
+    assert restored.metadata == line.metadata

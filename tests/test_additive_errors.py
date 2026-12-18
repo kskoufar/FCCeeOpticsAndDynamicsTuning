@@ -61,6 +61,12 @@ def test_later_relative_errors_use_the_clean_main_after_reload(kind, order, skew
     path = tmp_path / 'two_installations.json'
     line.to_json(path)
     line = xt.load(path, with_progress=False)
+    saved = line.metadata['nominal_fields']['m']
+    if kind == 'Multipole':
+        assert saved['order'] == order and saved['is_skew'] == skew
+        assert saved['fields_installed'] and saved['components'] and saved['initial_components']
+    else:
+        assert saved == {'initial_strength': .3}
     line['on_error_field'] = 1.
     assert line.get_table(attr=True)[column, 'm'] == pytest.approx(.34)
     line['excitation'] = .6
@@ -74,7 +80,8 @@ def test_later_relative_errors_use_the_clean_main_after_reload(kind, order, skew
     assert [item['seed'] for item in metadata['installations']] == [11, 22, 33]
     assert all(set(item) == {'source', 'seed', 'reference_radius_m', 'gaussian_cut'}
                for item in metadata['installations'])
-    assert len(metadata['knobs']) == len(set(metadata['knobs']))
+    assert 'knobs' not in metadata
+    assert errors.error_knob_names(line).count('on_error_field') == 1
     line['on_error_field'] = 0.
     assert line.get_table(attr=True)[column, 'm'] == pytest.approx(.6)
 
@@ -84,7 +91,8 @@ def test_adding_errors_to_old_metadata_does_not_require_or_copy_noise_settings(a
     line = xt.Line(elements={'m': xt.Quadrupole(length=1., k1=.3)})
     add_fields(line, [field_rule(1, False, .01, 'absolute')], api, seed=11)
     metadata = line.metadata['tuning_errors']
-    metadata.pop('installations')  # Older lattices stored their first recipe at the top level.
+    metadata.update(metadata.pop('installations')[0])  # Earlier lines used only top-level fields.
+    line.metadata['nominal_fields']['m'].update(order=1, is_skew=False, fields_installed=True)
     line['on_error_field'] = 1.
     metadata.update(slide=7, measurement_sigmas=dict(orbit_m=1e-6))
     path = tmp_path / 'legacy_error_metadata.json'
@@ -94,6 +102,7 @@ def test_adding_errors_to_old_metadata_does_not_require_or_copy_noise_settings(a
     metadata = line.metadata['tuning_errors']
     assert line.get_table(attr=True)['k1l', 'm'] == pytest.approx(.34)
     assert [entry['seed'] for entry in metadata['installations']] == [11, 22]
+    assert not metadata.keys() & {'source', 'seed', 'reference_radius_m', 'gaussian_cut'}
     assert all(not {'slide', 'measurement_sigmas'} & record.keys()
                for record in metadata['installations'])
     # Existing saved fields are left intact; current sampling does not consume them.
@@ -197,6 +206,48 @@ def test_standalone_installers_share_one_sample_record_per_recipe():
         assert [entry['seed'] for entry in metadata['installations']] == [11] * batch
         assert len(metadata['magnets']['q']['field_errors']['k1']) == batch
         assert metadata['magnets']['q']['alignment']['shift_x']['systematic'] == pytest.approx(batch * 20e-6)
+
+
+def test_adding_offsets_after_reloading_a_compact_alignment(tmp_path):
+    line = xt.Line(elements={'q': xt.Quadrupole(length=1.)})
+    mapping = {'Q': [dict(category='arc_quadrupole', elements=['q'])]}
+    recipe = mechanical_recipe(MAGNET_MISALIGNMENT_ERRORS=[dict(
+        name='arc_quadrupole', elements=['q'], axes=dict(shift_x=dict(random_sigma=20e-6)))])
+    errors.install_errors(line, recipe, mapping, seed=11)
+    path = tmp_path / 'line.json.gz'
+    line.to_json(path)
+    line = xt.load(path)
+    initial = line.metadata['tuning_errors']['magnets']['q']['alignment']
+    assert initial['prescription_index'] == 0
+    assert set(initial['random']) == {'shift_x'}
+    draw = initial['random']['shift_x']
+    for seed, offset in [(12, 0.), (13, 4e-6)]:
+        recipe['MAGNET_MISALIGNMENT_ERRORS'][0]['axes']['shift_x'] = dict(systematic=offset)
+        errors.install_errors(line, recipe, mapping, seed=seed)
+    rows = errors.get_misalignment_error_summary(line)
+    assert [row['random'] for row in rows] == [draw, 0., 0.]
+    assert [row.get('seed') for row in rows] == [None, 12, 13]
+    assert [row['systematic'] for row in rows] == [0., 0., 4e-6]
+    assert all(row['name'] == 'arc_quadrupole' for row in rows)
+    axis = line.metadata['tuning_errors']['magnets']['q']['alignment']['shift_x']
+    assert axis['systematic'] == 4e-6
+    assert 'systematic' not in axis['contributions'][1]
+    line['on_error_alignment'] = 1.
+    assert line['q'].shift_x == pytest.approx(draw + 4e-6)
+
+
+def test_separate_alignment_prescriptions_keep_their_own_indices():
+    line = xt.Line(elements={'q': xt.Quadrupole(length=1.)})
+    mapping = {'Q': [dict(category='arc_quadrupole', elements=['q'])]}
+    recipe = mechanical_recipe(MAGNET_MISALIGNMENT_ERRORS=[
+        dict(name='arc_quadrupole', elements=['q'], axes={axis: dict(random_sigma=20e-6)})
+        for axis in ('shift_x', 'shift_y')])
+    samples = errors.sample_errors(line, recipe, mapping)
+    errors.install_magnet_misalignment_errors(line, samples)
+    magnet = line.metadata['tuning_errors']['magnets']['q']
+    assert magnet['alignment']['shift_x']['definition'] == 0
+    assert magnet['alignment']['shift_y']['definition'] == 1
+    assert errors.expanded_alignment(magnet) == samples['magnets']['q']['alignment']
 
 
 def test_repeated_alignment_reports_preserve_each_draw_and_its_origin(tmp_path):

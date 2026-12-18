@@ -36,6 +36,26 @@ def test_generate_one_mode_from_tagged_inputs(tagged_source, tmp_path, source):
     }}}
 
 
+@pytest.mark.parametrize('mode', ['z', 't'])
+def test_108_bunch_length_is_unscaled_in_local_inputs(mode):
+    path = lattice_io.machine_parameters_input_path('LCC_108.4.0', mode)
+    assert lattice_io.read_yaml(path)['mode_dict'][mode]['bs_lengthening'] == 1.0
+
+
+@pytest.mark.parametrize('mode', ['z', 't'])
+def test_108_uses_unscaled_length_only_when_creating_the_input(tagged_source, mode):
+    tag = 'LCC_108.4.0'
+    tagged_source[tag] = MODES
+    generated = prepare_beam_inputs(tag, mode)
+    path = lattice_io.machine_parameters_input_path(tag, mode)
+    assert generated['mode_dict'][mode]['bs_lengthening'] == 1.0
+    assert lattice_io.read_yaml(path) == generated
+
+    generated['mode_dict'][mode]['bs_lengthening'] = 1.1
+    lattice_io.write_yaml(path, generated)
+    assert prepare_beam_inputs(tag, mode) == generated
+
+
 def test_mode_and_tag_select_independent_inputs(tagged_source):
     tagged_source['tag-b'] = MODES.replace('11200', '8000')
     first = prepare_beam_inputs('tag-a', 'z')
@@ -58,6 +78,7 @@ def test_top_lattice_uses_its_tt_operating_point(tagged_source, tmp_path):
     assert point['energy'] == 182.5
     assert point['h'] == 121200 * 2
     assert point['xi_y_max'] == .12 * 1.4 / 1.461988
+    assert point['bs_lengthening'] == 1.18
 
 
 @pytest.mark.parametrize('invalid', [

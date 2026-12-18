@@ -11,8 +11,8 @@ import xtrack as xt
 
 import errors as error_installation
 from circuits_and_families import build_magnet_bore_mapping
-from error_records import mapping_for, named_entry, original_recipe_records
-from errors import ERROR_FAMILY_SWITCHES, STATIC_ERROR_FAMILY_SWITCHES
+from error_records import expanded_field_records, mapping_for, named_entry, original_recipe_records
+from errors import ERROR_FAMILY_SWITCHES, STATIC_ERROR_FAMILY_SWITCHES, error_knob_names
 from lattice_io import read_yaml
 from optics_tuning import error_recipe
 
@@ -38,33 +38,37 @@ def test_sss_alignment_uses_one_quadrupole_placement_and_one_sextupole_residual(
     alignment = dict(TRUNCATION=recipe['TRUNCATION'], MAGNET_MISALIGNMENT_ERRORS=[quad, sext],
                      BPM_READOUT_ERRORS=recipe['BPM_READOUT_ERRORS'])
     data = error_installation.install_errors(line, alignment, mapping, seed=51)
-    assert not data['girders'] and 'on_error_girder' not in line.vars
+    assert 'girders' not in data and 'on_error_girder' not in line.vars
     assert line['on_error_alignment'] == 0.
     assert line['q'].shift_x == line['s1'].shift_x == line['s2'].shift_x == 0.
     line.to_json(tmp_path / 'sss.json')
     line = xt.load(tmp_path / 'sss.json')
     magnets = line.metadata['tuning_errors']['magnets']
     assert magnets['s1']['alignment'] != magnets['s2']['alignment']
+    assert magnets['q']['alignment']['prescription_index'] == 0
+    assert all(magnets[name]['alignment']['prescription_index'] == 1 for name in ('s1', 's2'))
+    quad_draws = magnets['q']['alignment']['random']
+    assert set(quad_draws) == {'shift_x', 'shift_y', 'shift_s', 'rot_s_rad'}
     for scale in (1., .35, 0.):
         line['on_error_alignment'] = scale
         assert line['q'].rot_s_rad == .01
-        for axis, sample in magnets['q']['alignment'].items():
+        for axis, draw in quad_draws.items():
             attr = 'rot_s_rad_no_frame' if axis == 'rot_s_rad' else axis
-            motion = scale * sample['random']
+            motion = scale * draw
             assert getattr(line['q'], attr) == pytest.approx(motion)
             for name in ('s1', 's2'):
                 assert magnets[name]['relative_to'] == 'q'
-                residual = scale * magnets[name]['alignment'][axis]['random']
+                residual = scale * magnets[name]['alignment']['random'][axis]
                 assert getattr(line[name], attr) == pytest.approx(motion + residual)
             line[f'on_error_arc_sextupole_{axis}'] = 0.
             assert getattr(line['s1'], attr) == pytest.approx(motion)
             line[f'on_error_arc_sextupole_{axis}'] = 1.
-        for axis, sample in data['bpm_samples']['bpm_q'].items():
-            motion = scale * magnets['q']['alignment'][axis]['random']
+        for axis, draw in line.metadata['tuning_errors']['bpm_samples']['bpm_q']['random'].items():
+            motion = scale * quad_draws[axis]
             for enabled in (0., 1.):
                 line['on_error_bpm'] = enabled
                 actual = error_installation.get_bpm_alignment(line)['bpm_q'][axis]
-                assert actual == pytest.approx(motion + enabled * sample['random'])
+                assert actual == pytest.approx(motion + enabled * draw)
 
 
 def test_sss_alignment_cannot_add_a_second_support_error():
@@ -87,6 +91,7 @@ def test_error_installation_matches_original_recipe(model_input, error_families,
     current = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors' / 'original_errors.yaml')
     expected = error_recipe.install_errors(original, seed=67890)
+    samples = error_installation.sample_errors(current, definitions, magnets_by_family, seed=67890)
     actual = error_installation.install_errors(current, definitions, magnets_by_family, seed=67890)
     for switch in (*STATIC_ERROR_FAMILY_SWITCHES, 'on_error_girder'):
         original[switch] = current[switch] = 1.
@@ -100,13 +105,31 @@ def test_error_installation_matches_original_recipe(model_input, error_families,
     expected.pop('slide')
     expected.pop('measurement_sigmas')
     expected['assumptions'][0] = 'Static errors from supplied definitions; coil fields installed separately.'
-    assert original_recipe_records(actual) == expected
+    assert 'bpm_alignment_variables' not in actual
+    actual = dict(actual, bpm_alignment_variables=error_installation.get_bpm_alignment_variables(current))
+    assert original_recipe_records(actual, samples, error_knob_names(current)) == expected
     before = original.get_table(attr=True)
     after = current.get_table(attr=True)
     np.testing.assert_array_equal(after['rot_s_rad_no_frame'], before['rot_s_rad'])
     for name in ('shift_x', 'shift_y', 'shift_s', 'k0l', 'k0sl',
                  'k1l', 'k1sl', 'k2l', 'k2sl', 'k3l', 'k3sl', 'k4l', 'k4sl'):
         np.testing.assert_array_equal(after[name], before[name], err_msg=name)
+
+
+def test_static_reuse_requires_the_actual_switches():
+    line = xt.Line(elements={'q': xt.Quadrupole(length=1.)})
+    recipe = dict(TRUNCATION=2.5, SOURCE='study')
+    samples = error_installation.sample_errors(line, recipe, {}, seed=11)
+    error_installation.install_magnet_misalignment_errors(line, samples)
+    line.metadata['tuning_errors']['knobs'] = list(STATIC_ERROR_FAMILY_SWITCHES)
+    assert 'on_error_bpm' not in line.vars
+    installed = error_installation.install_static_errors(
+        line, recipe, {}, None, errors_path=Path('study.yaml'), seed=11)
+    assert installed is not None
+    assert 'knobs' not in line.metadata['tuning_errors']
+    assert all(name in line.vars for name in STATIC_ERROR_FAMILY_SWITCHES)
+    assert error_installation.install_static_errors(
+        line, recipe, {}, None, errors_path=Path('study.yaml'), seed=11) is None
 
 
 def test_sampling_errors_does_not_change_the_line(model_input, magnets_by_family):
@@ -135,15 +158,16 @@ def test_sampling_errors_does_not_change_the_line(model_input, magnets_by_family
     for name, sampled in sampled_errors['magnets'].items():
         if sampled['alignment']:
             installed = metadata['magnets'][name]
-            assert installed['alignment'] == sampled['alignment']
+            assert error_installation.expanded_alignment(installed) == sampled['alignment']
             assert installed['alignment'] is not sampled['alignment']
             assert not installed.get('field_errors')
-    assert not metadata.get('girders') and not metadata.get('bpm_samples')
+    assert 'girders' not in metadata and not metadata.get('bpm_samples')
     assert 'groups' not in metadata and 'axes' not in metadata
-    assert line.metadata['tuning_errors']['seed'] == 67890
-    assert metadata['source'] == definitions['SOURCE']
+    assert metadata['installations'] == [sampled_errors['recipe']]
+    assert not metadata.keys() & {'source', 'seed', 'reference_radius_m', 'gaussian_cut'}
     assert not {'slide', 'measurement_sigmas'} & metadata.keys()
-    for name in metadata['knobs']:
+    assert 'knobs' not in metadata
+    for name in error_knob_names(line):
         assert line[name] == (0. if name in ERROR_FAMILY_SWITCHES else 1.)
     assert 'on_error_random' not in line.vars
     assert 'on_error_systematic' not in line.vars
@@ -169,13 +193,14 @@ def test_current_baseline_retains_initial_arc_octupole_errors_and_allows_later_s
     for axis in ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad'):
         attr = 'rot_s_rad_no_frame' if axis == 'rot_s_rad' else axis
         assert float(getattr(line['oct_study'], attr)) == pytest.approx(
-            before.get(attr, 0.) + record['alignment'][axis]['random'])
+            before.get(attr, 0.) + record['alignment']['random'][axis])
     term, = record['field_errors']['b4']
-    assert term['systematic'] == 0. and term['random_sigma'] == 2.
+    setting = metadata['field_settings'][term['setting']]
+    assert setting['systematic'] == 0. and setting['random_sigma'] == 2.
     strength_before_addition = float(line.get_table(attr=True)['k3l', 'oct_study'])
     assert strength_before_addition == pytest.approx(2. * .4 * (1 + 1e-4 * term['random']))
     assert any(row['element_name'] == 'oct_study' for row in error_installation.get_field_error_summary(line))
-    assert 'on_error_arc_octupole_b4' in metadata['knobs']
+    assert 'on_error_arc_octupole_b4' in error_knob_names(line)
     # A later study adds to the baseline using the clean nominal main strength.
     samples = error_installation.sample_field_errors(line, [dict(
         elements=['oct_study'], error_type='k3', error_category='relative',
@@ -258,16 +283,16 @@ def test_random_alignment_and_systematic_fields_have_independent_controls(
     fixed_field = line['b'].ksl_rel[2]  # The recipe's a3 has a fixed part only.
     assert fixed_field != 0.
     original_shift = line['qf2a.0'].shift_x
+    offsets = error_installation.expanded_alignment(records['magnets']['qf2a.0'])
 
     line['on_error_alignment_random'] = 0.
-    assert original_shift - line['qf2a.0'].shift_x == pytest.approx(
-        records['magnets']['qf2a.0']['alignment']['shift_x']['random'], abs=1e-18)
+    assert original_shift - line['qf2a.0'].shift_x == pytest.approx(offsets['shift_x']['random'], abs=1e-18)
     assert line['b'].ksl_rel[2] == fixed_field
 
     line['on_error_alignment_random'] = 1.
     line['on_error_field_systematic'] = 0.
     assert line['b'].ksl_rel[2] == 0.
-    assert line['qf2a.0'].shift_x == records['magnets']['qf2a.0']['alignment']['shift_x']['random']
+    assert line['qf2a.0'].shift_x == offsets['shift_x']['random']
 
 
 @pytest.mark.parametrize('category, installer', [
@@ -294,6 +319,7 @@ def test_error_categories_can_be_installed_separately(
 
     sampled_errors = error_installation.sample_errors(current, definitions, magnets_by_family, seed=67890)
     installer(current, sampled_errors)
+    assert ('girders' in current.metadata['tuning_errors']) == (category == 'girder')
     switch_name = 'on_error_field' if category == 'magnetic_centre' else f'on_error_{category}'
     assert set(current.vars.keys()).intersection(ERROR_FAMILY_SWITCHES) == {switch_name}
     assert current[switch_name] == 0.
@@ -329,11 +355,11 @@ def test_error_installation_reads_tagged_parameters(model_input, error_families,
         shift_x=dict(systematic=42e-6, random_sigma=0.), shift_y=dict(random_sigma=0.))
     metadata = error_installation.install_errors(line, definitions, magnets_by_family)
     line['on_error_field'] = 1.
-    assert metadata['reference_radius_m'] == .02
-    assert metadata['gaussian_cut'] == .5
+    assert metadata['installations'][0]['reference_radius_m'] == .02
+    assert metadata['installations'][0]['gaussian_cut'] == .5
     assert line['b'].ksl_rel[2] == pytest.approx(.75)
     term = metadata['magnets']['sf1a.0']['field_errors']['b1'][0]
-    assert term['systematic'] == 3 and term['random'] == 0.
+    assert metadata['field_settings'][term['setting']]['systematic'] == 3 and term['random'] == 0.
     assert abs(metadata['magnets']['qf2a.0']['magnetic_centre']['shift_x']['systematic']) == 42e-6
     assert metadata['magnets']['qf2a.0']['magnetic_centre']['shift_x']['random'] == 0.
     assert metadata['magnets']['qf2a.0']['magnetic_centre']['shift_y'] == dict(systematic=0., random=0.)
@@ -342,8 +368,8 @@ def test_error_installation_reads_tagged_parameters(model_input, error_families,
         parameters = named_entry(definitions['MAGNET_MISALIGNMENT_ERRORS'], category)['axes']
         for name in members:
             record = metadata['magnets'][name]
-            assert all(abs(value) <= .5 * parameters[axis]['random_sigma'] for axis, value
-                       in ((axis, values['random']) for axis, values in record['alignment'].items()))
+            assert all(abs(term['random']) <= .5 * parameters[axis]['random_sigma']
+                       for axis, term in error_installation.expanded_alignment(record).items())
 
 
 @pytest.mark.parametrize('source', ['GIRDER_MISALIGNMENT_ERRORS', 'BPM_READOUT_ERRORS', 'MAGNETIC_CENTRE_ERRORS'])
@@ -355,7 +381,7 @@ def test_shared_sources_are_selected_only_when_requested(model_input, magnets_by
     metadata = error_installation.install_errors(line, definitions, magnets_by_family)
     assert all(record['alignment'] == {} and record['field_errors'] == {}
                for record in metadata['magnets'].values())
-    assert bool(metadata['girders']) == (source == 'GIRDER_MISALIGNMENT_ERRORS')
+    assert ('girders' in metadata) == (source == 'GIRDER_MISALIGNMENT_ERRORS')
     assert bool(metadata['bpm_samples']) == (source == 'BPM_READOUT_ERRORS')
     assert any('magnetic_centre' in record for record in metadata['magnets'].values()) == (source == 'MAGNETIC_CENTRE_ERRORS')
 
@@ -375,8 +401,7 @@ def test_explicit_exclusions_remove_selected_elements(model_input, error_familie
     metadata = error_installation.install_errors(line, definitions, magnets_by_family)
     line['on_error_field'] = 1.
     if excluded:
-        assert 'mk_depol1_l4' not in {name for group in metadata['magnets'].values()
-                                     for name in group['names']}
+        assert 'mk_depol1_l4' not in metadata['magnets']
         assert line['mk_depol1_l4'].knl[0] == 0.
         assert line['mk_depol1_l4'].shift_x == 0.
     else:
@@ -474,8 +499,9 @@ def test_category_edit_uses_catalogue_members_for_all_sources(
     actual = error_installation.install_errors(second, modified, renamed_mapping)
     for name in ('qf2a.0', 'qd1a.0'):
         before, after = expected['magnets'][name], actual['magnets'][name]
-        assert after['alignment']['shift_x']['random'] == 2 * before['alignment']['shift_x']['random']
-        assert {axis: after['alignment'][axis] for axis in ('shift_y', 'shift_s', 'rot_s_rad')} == {axis: before['alignment'][axis] for axis in ('shift_y', 'shift_s', 'rot_s_rad')}
+        offsets = error_installation.expanded_alignment(before)
+        offsets['shift_x']['random'] *= 2
+        assert error_installation.expanded_alignment(after) == offsets
         assert after['magnetic_centre'] == before['magnetic_centre']
         assert after['field_errors'] == before['field_errors']
     assert actual['girders'] == expected['girders']
@@ -564,7 +590,11 @@ def test_splitting_one_family_and_circuit_by_region_preserves_installed_errors(
     expected = error_installation.install_errors(first, definitions, combined, seed=67890)
     actual = error_installation.install_errors(second, definitions, split, seed=67890)
     assert actual == expected
-    np.testing.assert_equal(first.to_dict(), second.to_dict())
+    # Only the stored catalogue grouping differs between the two lines.
+    expected_line = first.to_dict()
+    assert expected_line['metadata']['magnets_by_family'] == combined
+    expected_line['metadata']['magnets_by_family'] = split
+    np.testing.assert_equal(second.to_dict(), expected_line)
 
 
 @pytest.mark.parametrize('labels', ['missing', 'repeated', 'renamed'])
@@ -583,7 +613,10 @@ def test_optional_names_do_not_change_samples_or_strengths(model_input, magnets_
 
     def without_names(value):
         if isinstance(value, dict):
-            return {key: without_names(item) for key, item in value.items() if key != 'name'}
+            if 'alignment' in value:
+                value = dict(value, alignment=error_installation.expanded_alignment(value))
+            return {key: without_names(item) for key, item in value.items()
+                    if key not in ('name', 'prescription_name')}
         if isinstance(value, list):
             return [without_names(item) for item in value]
         return value
@@ -595,6 +628,9 @@ def test_optional_names_do_not_change_samples_or_strengths(model_input, magnets_
     for switch in (*STATIC_ERROR_FAMILY_SWITCHES, 'on_error_girder'):
         original[switch] = changed[switch] = 1.
     assert without_names(actual) == without_names(expected)
+    for setting in actual['field_settings']:
+        prescription = modified['FIELD_ERRORS'][setting['prescription_index']]
+        assert setting['prescription_name'] == prescription.get('name')
     for attr in ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad', 'rot_s_rad_no_frame', 'k0l', 'k1l', 'k2l', 'k3sl'):
         np.testing.assert_array_equal(original.get_table(attr=True)[attr], changed.get_table(attr=True)[attr])
     expected_label = None if labels == 'missing' else ('same label' if labels == 'repeated' else 'renamed extra')
@@ -637,7 +673,7 @@ def test_direct_selection_needs_no_catalogue_categories_or_lcc_markers(
     line['on_error_field' if source == 'FIELD_ERRORS' else 'on_error_alignment'] = 1.
     assert set(metadata['magnets']) == {'target'}
     assert metadata['magnets']['target']['category'] == 'selected'
-    assert metadata['girders'] == {} and metadata['bpm_samples'] == {}
+    assert 'girders' not in metadata and metadata['bpm_samples'] == {}
     np.testing.assert_equal(line['unselected_quad'].to_dict(), before_quad)
     np.testing.assert_equal(line['unselected_zero'].to_dict(), before_zero)
     if source == 'FIELD_ERRORS':
@@ -723,11 +759,12 @@ def test_partial_element_overrides_preserve_other_parameters(
     for switch in (*STATIC_ERROR_FAMILY_SWITCHES, 'on_error_girder'):
         first[switch] = second[switch] = 1.
     assert modified == unchanged  # An exception must not rewrite the shared defaults.
-    expected = deepcopy(expected)
+    expected = expanded_field_records(expected)
+    actual = expanded_field_records(actual)
     record = expected['magnets']['qf2a.0']
     if source == 'misalignment':
-        delta = record['alignment']['shift_x']['random']
-        record['alignment']['shift_x']['random'] *= 2
+        delta = record['alignment']['random']['shift_x']
+        record['alignment']['random']['shift_x'] *= 2
         assert second['qf2a.0'].shift_x - first['qf2a.0'].shift_x == pytest.approx(delta)
     elif source == 'field':
         term = record['field_errors']['b2'][0]
@@ -743,8 +780,8 @@ def test_partial_element_overrides_preserve_other_parameters(
     elif source == 'girder_misalignment':
         delta = expected['girders']['qf2a.0']['shift_x']['random']
         expected['girders']['qf2a.0']['shift_x']['random'] *= 2
-        supported = [name for group in actual['magnets'].values()
-                     if group['girder'] == 'qf2a.0' for name in group['names']]
+        supported = [name for name, magnet in actual['magnets'].items()
+                     if magnet.get('girder') == 'qf2a.0']
         assert supported
         for name in supported:
             assert second[name].shift_x - first[name].shift_x == pytest.approx(delta)
@@ -783,14 +820,15 @@ def test_touching_magnet_override_preserves_independent_draws(model_input, error
     actual = error_installation.install_errors(lines[1], modified, split_mapping)
     for line in lines:
         line['on_error_field'] = line['on_error_alignment'] = 1.
+    expected = expanded_field_records(expected)
+    actual = expanded_field_records(actual)
     expected_piece = expected['magnets']['b.1']
-    expected_piece['alignment']['shift_x']['random'] *= 2
+    expected_piece['alignment']['random']['shift_x'] *= 2
     expected_piece['field_errors']['b2'][0]['random'] *= 2
     expected_piece['field_errors']['b2'][0]['random_sigma'] *= 2
     expected_piece['field_errors']['b2'][0]['random_integrated'] *= 2
     assert actual == expected
-    assert actual['magnets']['b.0']['names'] == ['b.0']
-    assert actual['magnets']['b.1']['names'] == ['b.1']
+    assert {'b.0', 'b.1'} <= actual['magnets'].keys()
     assert actual['magnets']['b.0']['alignment'] != actual['magnets']['b.1']['alignment']
     assert lines[1]['b.0'].shift_x == lines[0]['b.0'].shift_x
     assert lines[1]['b.1'].shift_x == 2 * lines[0]['b.1'].shift_x
@@ -891,9 +929,10 @@ def test_sliced_input_uses_the_same_parent_errors_and_mapping(model_input):
     assert sliced_samples == plain_samples
     metadata = error_installation.install_errors(sliced, definitions, sliced_mapping)
     error_installation.install_errors(plain, definitions, plain_mapping)
-    assert metadata['magnets']['qf2a.0']['names'] == ['qf2a.0']
+    assert 'qf2a.0' in metadata['magnets']
+    assert all('..' not in name for name in metadata['magnets'])
     assert all('..' not in row['element_name'] for row in error_installation.get_field_error_summary(sliced))
-    assert 'bpm_qf2a.0' in metadata['bpm_alignment_variables']
+    assert 'bpm_qf2a.0' in error_installation.get_bpm_alignment_variables(sliced)
     for fraction in (0., .3, 1.):
         sliced['on_error_field'] = plain['on_error_field'] = fraction
         parent_rows = sliced.get_table(attr=True).rows[sliced.get_table().parent_name == 'qf2a.0']

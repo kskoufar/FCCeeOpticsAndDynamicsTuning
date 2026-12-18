@@ -13,6 +13,7 @@ import numpy as np
 import xtrack as xt
 
 from lattice_preparation.errors import ERROR_FAMILY_SWITCHES, disable_error_families
+from lattice_preparation.knobs import strength_knob_record
 from optics_tuning import corr_optics
 from optics_tuning import corr_orbit
 from optics_tuning import corr_coupling
@@ -60,7 +61,7 @@ class FCCeeCorrection:
     def __init__(self, line, *, reference_twiss, error_strengths=None, intermediate_max_iterations=5,
                  final_max_iterations=40, optimizer_settings=None, steps_R_matrix=None, log=None):
         # Use the supplied clean reference and shared Twiss settings.
-        if 'on_errors' in line.metadata.get('tuning_errors', {}).get('knobs', ()):
+        if 'on_errors' in line.vars or 'on_errors' in line.metadata.get('tuning_errors', {}).get('knobs', ()):
             raise ValueError('This line uses the old on_errors switch. Regenerate its errors '
                              'from the nominal lattice before correction.')
         self._start_time = perf_counter()
@@ -411,14 +412,14 @@ def nominal_family_settings(circuits):
     """Return the family controls and switches that reproduce the prepared working point."""
     settings = {}
     for group in ('tunes', 'chromaticity'):
-        entry = circuits.get(group, {})
-        if 'nominal_values' in entry:
-            settings.update(entry['nominal_values'])
+        entry = strength_knob_record(circuits.get(group, {}))
+        if 'matched_knob_values' in entry:
+            settings.update(entry['matched_knob_values'])
         else:  # Older upstream chromaticity records contain only the knob names.
-            neutral = 1. if entry.get('type') == 'scale' else 0.
-            settings.update(dict.fromkeys(entry.get('knobs', []), neutral))
-        if 'nominal_switch_value' in entry:
-            settings[circuits['switches'][group]] = entry['nominal_switch_value']
+            neutral = 1. if entry.get('operation') == 'scale' else 0.
+            settings.update(dict.fromkeys(entry.get('knob_names', []), neutral))
+        if 'matched_switch_value' in entry:
+            settings[circuits['switches'][group]] = entry['matched_switch_value']
     return settings
 
 

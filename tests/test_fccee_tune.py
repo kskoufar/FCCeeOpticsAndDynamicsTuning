@@ -43,7 +43,7 @@ def test_tune_offsets_preserve_expressions_and_reload(tune_module, tmp_path, fam
         tune_module.install_tune_knobs(reloaded)
     np.testing.assert_allclose(reloaded.get(knobs), [.03, -.02])
     # Reference preparation and clean reconstruction zero only the offsets.
-    reloaded.set(reloaded.metadata['correction_knobs']['tunes']['nominal_values'])
+    reloaded.set(reloaded.metadata['correction_knobs']['tunes']['matched_knob_values'])
     np.testing.assert_allclose([reloaded[name].k1 for name in ('qf', 'qd', 'qf2')],
                                [.5, -.4, 1.1])
     reloaded.set(knobs, [.03, -.02])
@@ -72,12 +72,17 @@ def test_tune_installer_rejects_existing_knobs_before_changes(tune_module, exist
     assert other not in line.vars
 
 
-def test_tune_builder_uses_installed_family_trims(tune_module, monkeypatch):
+@pytest.mark.parametrize('legacy_keys', [False, True])
+def test_tune_builder_uses_installed_family_trims(tune_module, monkeypatch, legacy_keys):
     import xdeps as xd
 
     line = xt.Line(elements=[])
     line['kqf2'], line['kqd1'] = .5, -.4
     knobs = tune_module.install_tune_knobs(line)
+    if legacy_keys:
+        line.metadata['correction_knobs']['tunes'] = dict(
+            family_knobs=['kqf2', 'kqd1'], knobs=knobs, units='m^-2',
+            nominal_values=dict.fromkeys(knobs, 0.))
     orbit = object()
     calls = []
 

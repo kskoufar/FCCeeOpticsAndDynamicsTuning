@@ -1,8 +1,7 @@
-"""Locate model inputs, read tagged ACC-model data and save the prepared line and parameters."""
+"""Locate model inputs, read tagged ACC-model data and save the lines, parameters and report."""
 
 import json
 import re
-from contextlib import ExitStack
 from pathlib import Path
 from shutil import copyfile, rmtree
 from tempfile import TemporaryDirectory
@@ -10,6 +9,11 @@ from urllib.parse import quote, urlencode
 from urllib.request import urlopen
 
 import yaml
+
+if __package__:
+    from . import metadata_report
+else:
+    import metadata_report
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODEL_DEFINITIONS_ROOT = PROJECT_ROOT / 'model_definitions'
@@ -267,8 +271,11 @@ def build_run_parameters(outputs, model, mode, inputs, ramp):
         rf = dict(cavities=final['rf_cavities'], frequency_Hz=final['rf_frequency'],
                   voltage_V=final['rf_voltage'])
         beam_beam = dict(collisions=ramp is not None, ramp_strength=None)
+        errors = line.metadata.get('tuning_errors', {})
+        history = errors.get('installations', [])
+        first = history[0] if history else errors  # Older lines stored the first seed directly.
         record = dict(model=model, mode=mode, line_name=inputs.names[beam], input_files=paths,
-                      error_seed=line.metadata.get('tuning_errors', {}).get('seed'),
+                      error_seed=first.get('seed'),
                       rf=rf, beam_beam=beam_beam, beam_parameters=final.copy())
         if ramp is not None:
             beam_beam['ramp_strength'] = float(ramp['beam_beam_strength'])
@@ -280,7 +287,7 @@ def build_run_parameters(outputs, model, mode, inputs, ramp):
     return records
 
 
-def save_lattice(line, path):
+def save_lattice(line, path, *, omit_metadata=()):
     """Write native Line JSON and return the beam-beam lens strengths written to it.
 
     The installed Xfields element serializer omits numeric zero while its
@@ -290,6 +297,9 @@ def save_lattice(line, path):
     import xtrack as xt
 
     data = line.to_dict(include_version=True)
+    if 'metadata' in data:
+        kept = {key: value for key, value in data['metadata'].items() if key not in omit_metadata}
+        data['metadata'] = metadata_report.current_error_metadata(kept)
     strengths = lens_strengths(line)
     for name, strength in strengths.items():
         data['elements'][name]['scale_strength'] = strength
@@ -318,8 +328,19 @@ def _replace_prepared_files(files):
         raise
 
 
-def save_prepared_lattices(filename, outputs):
-    """Save each line as .json.gz or .json and its parameters as YAML, with beam suffixes for a pair."""
+def _study_suffix(filename):
+    """Use the same study suffix for the parameters and the metadata report."""
+    stem = Path(filename).name.removesuffix('.gz').removesuffix('.json')
+    return '' if stem == 'prepared_lattice' else '_' + stem
+
+
+def metadata_report_name(filename):
+    """Return the HTML filename shared by the selected beams."""
+    return f'FCCee_lattice_metadata{_study_suffix(filename)}.html'
+
+
+def save_prepared_lattices(filename, outputs, *, save_metadata=None):
+    """Save the selected JSON metadata, per-beam YAMLs and one complete offline report."""
     import numpy as np
 
     filename = Path(filename)
@@ -327,35 +348,44 @@ def save_prepared_lattices(filename, outputs):
     if filename.parent != Path('.') or not filename.name.endswith(extension):
         raise ValueError('OUTPUT_FILE must be a .json.gz or .json filename')
     stem = filename.name.removesuffix(extension)
-    parameter_stem = 'prepared_machine_parameters'
-    if stem != 'prepared_lattice':
-        parameter_stem += '_' + stem
+    parameter_stem = 'prepared_machine_parameters' + _study_suffix(filename)
+    omit_metadata = metadata_report.omitted_keys(save_metadata)
+    folders = {PROJECT_ROOT / 'prepared_lattices' / record['model'] / record['mode']
+               for _, record in outputs.values()}
+    if len(folders) != 1:
+        raise ValueError('A preparation requires one model and operating mode')
+    folder = folders.pop()
+    report = folder / metadata_report_name(filename)
+    staging = folder / f'.{stem}.saving'
 
     paths = {}
     files = []
-    with ExitStack() as cleanup:
+    beams = []
+    staging.mkdir(parents=True)
+    try:
         for beam, (line, record) in outputs.items():
-            folder = PROJECT_ROOT / 'prepared_lattices' / record['model'] / record['mode']
-            folder.mkdir(parents=True, exist_ok=True)
             suffix = f'_{beam}' if len(outputs) > 1 else ''
             lattice = folder / f'{stem}{suffix}{extension}'
             parameters = folder / f'{parameter_stem}{suffix}.yaml'
             paths[beam] = lattice, parameters
 
-            staging = folder / f'.{lattice.name}.saving'
-            staging.mkdir()
-            cleanup.callback(rmtree, staging)
-            strengths = save_lattice(line, staging / lattice.name)
+            strengths = save_lattice(line, staging / lattice.name, omit_metadata=omit_metadata)
             record = dict(record, beam_beam=dict(record.get('beam_beam', {}), saved_lens_strengths=strengths))
             for key in ('beam_parameters', 'matched_beam_parameters'):
                 if key in record:
                     record[key] = {k: v.item() if isinstance(v, np.generic) else v for k, v in record[key].items()}
             write_yaml(staging / parameters.name, record)
             files.extend([(staging / parameters.name, parameters), (staging / lattice.name, lattice)])
+            beams.append(metadata_report.beam_data(beam, line, record, omit_metadata,
+                                                   staging / lattice.name, staging / parameters.name))
+        metadata_report.write_report(staging / report.name, beams)
+        files.append((staging / report.name, report))
         _replace_prepared_files(files)
+    finally:
+        rmtree(staging)
     return paths
 
 
-def save_prepared_lattice(line, filename, parameters):
-    """Save one line and its parameters using the study filename."""
-    return save_prepared_lattices(filename, {'': (line, parameters)})['']
+def save_prepared_lattice(line, filename, parameters, *, save_metadata=None):
+    """Save one line, its parameters and the complete metadata report."""
+    return save_prepared_lattices(filename, {'': (line, parameters)}, save_metadata=save_metadata)['']

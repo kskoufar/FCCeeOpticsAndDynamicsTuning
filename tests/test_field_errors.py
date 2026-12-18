@@ -10,7 +10,7 @@ import xpart as xp
 import xtrack as xt
 
 import errors
-from circuits_and_families import main_field
+from circuits_and_families import has_installed_field_errors, main_field
 from errors import select_field_elements
 
 
@@ -25,6 +25,50 @@ def install_and_enable_fields(line, samples):
     summary = errors.get_field_error_summary(line)
     line['on_error_field'] = 1.
     return summary
+
+
+def test_shared_settings_preserve_independent_draws_and_inline_records(tmp_path):
+    line = xt.Line(elements={'q1': xt.Quadrupole(length=1., k1=.2),
+                             'q2': xt.Quadrupole(length=1., k1=-.3)})
+    rule = dict(elements=['q1', 'q2'], error_type='b3', systematic=2., random_sigma=1., units='1e-4')
+    samples = errors.sample_field_errors(line, [rule])
+    before = deepcopy(samples)
+    errors.install_magnet_field_errors(line, samples)
+    assert samples == before
+    saved = line.metadata['tuning_errors']
+    assert 'assumptions' not in saved
+    setting, = saved['field_settings']
+    assert setting['units'] == '1e-4' and setting['random_sigma'] == 1.
+    assert setting['harmonic'] == 'b3' and setting['reference_radius_m'] == .01
+    assert setting['prescription_index'] is None and setting['prescription_name'] is None
+    assert not {'error_type', 'reference_radius', 'definition', 'name'} & setting.keys()
+    rows = errors.get_field_error_summary(line)
+    assert rows[0]['error_type'] == 'b3' and rows[0]['reference_radius'] == .01
+    assert rows[0]['random'] != rows[1]['random']
+    assert [row['reference_strength'] for row in rows] == pytest.approx([.2, -.3])
+    for name, magnet in saved['magnets'].items():
+        assert not {'names', 'arc_index', 'girder'} & magnet.keys()
+        draw, = magnet['field_errors']['b3']
+        assert draw['setting'] == 0
+        assert draw['random'] == samples['magnets'][name]['field_errors']['b3'][0]['random']
+        assert set(draw) == {'setting', 'random'}
+        assert magnet['field_reference_strength'] == line[name].k1
+
+    # A later installation on an earlier line can contain both storage formats.
+    q1 = saved['magnets']['q1']
+    first = q1['field_errors']['b3'][0]
+    first.update(reference_strength=q1.pop('field_reference_strength'),
+                 systematic_integrated=rows[0]['systematic_integrated'],
+                 random_integrated=rows[0]['random_integrated'])
+    assert errors.get_field_error_summary(line) == rows
+    del first['setting']
+    first.update(samples['magnets']['q1']['field_errors']['b3'][0],
+                 status='applied', target_array=setting['target_array'])
+    path = tmp_path / 'mixed.json.gz'
+    line.to_json(path)
+    loaded = xt.load(path)
+    assert errors.get_field_error_summary(loaded) == rows
+    assert all(has_installed_field_errors(loaded, name) for name in ('q1', 'q2'))
 
 
 @pytest.mark.parametrize('harmonic, category, gain', [
@@ -63,13 +107,15 @@ def test_live_and_initial_relative_references(reference, after, tmp_path):
     line.ref['q'].k1 = line.ref['base_k1']
     samples = errors.sample_field_errors(line, [dict(elements='q', error_type='b3', reference=reference,
                                                      systematic=2., units='1e-4')])
-    install_and_enable_fields(line, samples)
+    summary = install_and_enable_fields(line, samples)
+    assert summary[0]['systematic_integrated'] == pytest.approx(.012)
     assert line.get_table(attr=True)['k2l', 'q'] == pytest.approx(.012)
     path = tmp_path / 'field_errors.json'
     line.to_json(path)
     loaded = xt.load(path, with_progress=False)
     loaded['base_k1'] = .4
     assert loaded.get_table(attr=True)['k2l', 'q'] == pytest.approx(after)
+    assert errors.get_field_error_summary(loaded) == summary
     loaded['on_error_field_systematic'] = 0.
     assert loaded.get_table(attr=True)['k2l', 'q'] == 0.
 
@@ -87,6 +133,8 @@ def test_external_reference_field_is_independent_of_main_strength(category, refe
     # epsilon * B_ref * 2! / (B_rho * reference_radius^2), integrated over 1.5 m.
     expected = 2e-4 * B_ref * 2 / (100. * .01**2) * 1.5
     assert summary[0]['reference'] == 'external'
+    assert summary[0]['systematic_integrated'] == pytest.approx(expected)
+    assert 'field_reference_strength' not in line.metadata['tuning_errors']['magnets']['q']
     assert line.get_table(attr=True)[column, 'q'] == pytest.approx(expected)
     line['q'].k1 = .8
     assert line.get_table(attr=True)[column, 'q'] == pytest.approx(expected)
@@ -139,6 +187,8 @@ def test_live_zero_reference_can_be_excited_later():
     assert line.get_table(attr=True)['k2l', 'q'] == 0.
     line['q'].k1 = .2
     assert line.get_table(attr=True)['k2l', 'q'] == pytest.approx(.012)
+    assert errors.get_field_error_summary(line) == summary
+    assert summary[0]['reference_strength'] == summary[0]['systematic_integrated'] == 0.
 
 
 def test_initial_zero_reference_is_reported_without_inventing_a_reference():
@@ -146,6 +196,7 @@ def test_initial_zero_reference_is_reported_without_inventing_a_reference():
     samples = errors.sample_field_errors(line, [dict(elements='q', error_type='b3', systematic=2e-4)])
     summary = install_and_enable_fields(line, samples)
     assert summary[0]['status'] == 'skipped_no_main_field'
+    assert not has_installed_field_errors(line, 'q')
     assert line.get_table(attr=True)['k2l', 'q'] == 0.
 
 
@@ -177,10 +228,9 @@ def test_legacy_field_units_apply_only_to_b_and_a_coefficients():
         k2s=dict(error_category='absolute', integrated=False, systematic=1.)))]
     definitions = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01, units='1e-4'),
                        FIELD_ERRORS=entries)
-    metadata = errors.install_errors(line, definitions, {})
+    errors.install_errors(line, definitions, {})
     line['on_error_field'] = 1.
-    terms = metadata['magnets']['q']['field_errors']
-    assert {key: rows[0]['units'] for key, rows in terms.items()} == {
+    assert {row['error_type']: row['units'] for row in errors.get_field_error_summary(line)} == {
         'b3': '1e-4', 'k1s': 'native', 'k2s': 'native'}
     table = line.get_table(attr=True)
     assert table['k2l', 'q'] == pytest.approx(.008)  # b3 at 10 mm.
@@ -404,7 +454,7 @@ def test_relative_b3_can_take_its_radius_locally(level):
     else:
         term['reference_radius'] = .02
     metadata = errors.install_errors(line, recipe, {})
-    assert metadata['reference_radius_m'] is None
+    assert metadata['installations'][0]['reference_radius_m'] is None
     line['on_error_field'] = 1.
     assert line.get_table(attr=True)['k2l', 'q'] == pytest.approx(.03)
 
@@ -436,7 +486,7 @@ def test_relative_b3_and_a3_use_their_declared_radii():
                   FIELD_ERRORS=[entry])
     metadata = errors.install_errors(line, recipe, {})
     line['on_error_field'] = 1.
-    assert metadata['reference_radius_m'] == .02
+    assert metadata['installations'][0]['reference_radius_m'] == .02
     # For a quadrupole, k2 L = 2 * (k1 L) * b3 / reference_radius, and likewise for a3.
     table = line.get_table(attr=True)
     assert table['k2l', 'q'] == pytest.approx(2 * .2 * 1.5 * .001 / .02)
@@ -638,6 +688,21 @@ def test_live_and_absolute_main_errors_add_independently(
     assert loaded.get_table(attr=True)[column, 'm'] == pytest.approx(.68)
     loaded['base_strength'] = 0.
     assert loaded.get_table(attr=True)[column, 'm'] == pytest.approx(.02)
+
+
+def test_field_summary_preserves_each_installation_when_main_order_changes(tmp_path):
+    line = xt.Line(elements={'m': xt.Multipole(knl=[0., .2, .4], main_order=1)})
+    rule = dict(elements='m', error_type='b3', reference='live', units='1e-4', systematic=2.)
+    for order in (1, 2):
+        line.metadata['magnet_definitions'] = {'m': dict(main_order=order)}
+        samples = errors.sample_field_errors(line, [rule], reference_radius=.01)
+        errors.install_magnet_field_errors(line, samples)
+    path = tmp_path / 'changed_order.json'
+    line.to_json(path)
+    rows = errors.get_field_error_summary(xt.load(path))
+    assert [r['reference_strength'] for r in rows] == [.2, .4]
+    # b3 uses the quadrupole conversion 2/R first, then the sextupole's own strength.
+    assert [r['systematic_integrated'] for r in rows] == pytest.approx([.008, .00008])
 
 
 def test_live_and_initial_main_errors_keep_separate_references():

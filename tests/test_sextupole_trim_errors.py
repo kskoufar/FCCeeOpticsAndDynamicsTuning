@@ -209,7 +209,7 @@ def test_trim_fields_reuse_existing_controls(control, dipole_factor, octupole_fa
     name = row['element_name']
     assert line[name].knl[0] - baseline[name].knl[0] == pytest.approx(dipole_factor * dipole, abs=1e-18, rel=1e-12)
     assert line[name].ksl[3] - baseline[name].ksl[3] == pytest.approx(octupole_factor * octupole, abs=1e-18, rel=1e-12)
-    assert not any('trim' in name for name in line.metadata['tuning_errors']['knobs'])
+    assert not any('trim' in name for name in errors.error_knob_names(line))
 
 
 @pytest.mark.parametrize('name, family', [('sf', 'ksf1'), ('sd', 'ksd1')])
@@ -291,6 +291,12 @@ def test_disjoint_models_and_later_static_fields_preserve_earlier_errors(install
     sd['SKEW_TRIM_COIL_INDUCED_ERRORS']['families'].pop('SF')
     second = errors.install_sextupole_trim_errors(line, sd, mapping)
     assert len(first) == len(second) == 1
+    models = line.metadata['tuning_errors']['sextupole_trim_errors']
+    assert [model['variable_prefix'] for model in models] == ['trim_error_0', 'trim_error_1']
+    assert [errors.expanded_trim_model(m)['elements'] for m in models] == [first, second]
+    for name in ('sf', 'sd'):
+        assert line.metadata['nominal_fields'][name] == {
+            'initial_strength': pytest.approx(line[name].k2 * line[name].length)}
     for name, value in previous_functions['_funcs'].items():
         np.testing.assert_equal(line.functions._value.to_dict()['_funcs'][name], value)
     for row in first + second:
@@ -323,13 +329,17 @@ def test_absent_unselected_and_excluded_models_add_nothing(capsys):
     np.testing.assert_equal(line.to_dict(), before)
 
 
-def test_reload_recognizes_a_coil_recorded_by_the_previous_installer(tmp_path):
+@pytest.mark.parametrize('key', ['sextupole_trim_errors', 'corrector_induced_fields'])
+def test_reload_recognizes_a_coil_recorded_by_the_previous_installer(tmp_path, key):
     line, definitions, mapping = make_model()
     records = errors.install_sextupole_trim_errors(line, definitions, mapping)
     # Previous prepared lattices stored the same element/knob pairs under this key.
     metadata = line.metadata['tuning_errors']
-    metadata['corrector_induced_fields'] = metadata.pop('sextupole_trim_errors')
-    saved_calibration = metadata['corrector_induced_fields'][0]['calibration']
+    metadata[key] = metadata.pop('sextupole_trim_errors')
+    model, = metadata[key]
+    del model['variable_prefix']
+    model['elements'] = records
+    saved_calibration = model['calibration']
     saved_calibration['skew_gradient_per_amp'] = saved_calibration.pop('skew_gradient_per_ampere')
     path = tmp_path / 'previous_installation.json'
     line.to_json(path)
@@ -340,6 +350,26 @@ def test_reload_recognizes_a_coil_recorded_by_the_previous_installer(tmp_path):
     before = deepcopy(loaded.to_dict())
     assert errors.install_sextupole_trim_errors(loaded, definitions, mapping) == records
     np.testing.assert_equal(loaded.to_dict(), before)
+
+
+def test_compact_trim_model_reconstructs_only_the_installed_harmonics():
+    line, definitions, mapping = make_model(install_static=False)
+    families = definitions['SKEW_TRIM_COIL_INDUCED_ERRORS']['families']
+    del families['SF']['harmonics']['a4']
+    del families['SD']['harmonics']['b1']
+    sf, sd = errors.install_sextupole_trim_errors(line, definitions, mapping)
+    model, = line.metadata['tuning_errors']['sextupole_trim_errors']
+    assert model['variable_prefix'] == 'trim_error_0'
+    assert all(set(row) == {'element_name', 'calibration_family', 'category', 'knob'}
+               for row in model['elements'])
+    assert sf['b1'] == 'trim_error_0_b1_sf' and 'a4' not in sf
+    assert sd['a4'] == 'trim_error_0_a4_sd' and 'b1' not in sd
+    assert errors.install_sextupole_trim_errors(line, definitions, mapping, check_only=True) == [sf, sd]
+    expanded = errors.expanded_trim_model(model)
+    assert expanded['elements'] == [sf, sd]
+    assert errors.compact_trim_model(expanded) == model
+    expanded['elements'][1]['current_A'] = 'custom_sd_current'
+    assert errors.compact_trim_model(expanded) == expanded
 
 
 def test_install_all_preserves_existing_coil_and_adds_missing_coil():
@@ -357,7 +387,7 @@ def test_install_all_preserves_existing_coil_and_adds_missing_coil():
 
 
 @pytest.mark.parametrize('problem', [
-    'calibration', 'rigidity', 'current', 'coefficient', 'clamp', 'disconnected', 'wrong_gain', 'lost_record'])
+    'calibration', 'rigidity', 'current', 'coefficient', 'clamp', 'disconnected', 'wrong_gain', 'prefix', 'lost_record'])
 def test_conflicting_coil_preserves_the_line_including_missing_coil(problem):
     line, definitions, mapping = make_model()
     row, = errors.install_sextupole_trim_errors(line, dict(definitions, EXCLUDED_ELEMENTS=['sd']), mapping)
@@ -375,6 +405,8 @@ def test_conflicting_coil_preserves_the_line_including_missing_coil(problem):
         line['sf'].ksl[3] = 0.
     elif problem == 'wrong_gain':
         line.ref['sf'].knl[0] *= .5
+    elif problem == 'prefix':
+        line.metadata['tuning_errors']['sextupole_trim_errors'][0]['variable_prefix'] = 'trim_error_9'
     else:
         del line.metadata['tuning_errors']['sextupole_trim_errors']
     before = deepcopy(line.to_dict())
@@ -414,7 +446,7 @@ def test_another_family_uses_its_own_fit_and_installed_trim():
 
     # Simulate a lattice whose coupling installer uses a different knob name.
     coupling = line.metadata['correction_knobs']['coupling']
-    index = coupling['magnet_groups'].index(['ir'])
+    index = knobs.knob_magnet_groups(line, coupling).index(['ir'])
     knob = 'ir_skew_trim'
     coupling['knobs'][index] = knob
     line[knob] = 0.
@@ -439,9 +471,12 @@ def test_another_family_uses_its_own_fit_and_installed_trim():
 def test_invalid_calibration_input_does_not_partially_install(problem):
     line, definitions, mapping = make_model()
     if problem == 'missing_knob':
-        line.metadata['correction_knobs']['coupling']['magnet_groups'][0] = ['other']
+        line.ref['sf'].ksl[1] = 0.
     elif problem == 'grouped_knob':
-        line.metadata['correction_knobs']['coupling']['magnet_groups'][0].append('other')
+        # Legacy split coils need the original piece grouping.
+        record = line.metadata['correction_knobs']['coupling']
+        record['magnet_groups'] = knobs.knob_magnet_groups(line, record)
+        record['magnet_groups'][0].append('other')
     elif problem == 'zero_length':
         line['sf'].length = 0.
     else:

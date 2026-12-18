@@ -4,6 +4,7 @@ from collections import Counter
 from copy import deepcopy
 
 from circuits_and_families import build_sections, group_magnets_by_family
+from errors import expanded_alignment, expanded_field_errors
 from lattice_io import read_yaml
 
 
@@ -104,33 +105,45 @@ def original_error_definitions():
         ELEMENT_ERROR_OVERRIDES={}, EXCLUDED_ELEMENTS=[])
 
 
-def original_recipe_records(metadata):
-    """Translate default samples only, checking the original conventions."""
+def expanded_field_records(metadata):
+    """Compare every installed field parameter independently of shared setting indices."""
     metadata = deepcopy(metadata)
-    assert metadata.pop('installations') == [
-        {key: metadata[key] for key in ('source', 'seed', 'reference_radius_m', 'gaussian_cut')}]
+    settings = metadata['field_settings']
+    for magnet in metadata['magnets'].values():
+        magnet['field_errors'] = expanded_field_errors(metadata, magnet)
+        magnet.pop('field_reference_strength', None)
+        for terms in magnet['field_errors'].values():
+            for term in terms:
+                term.update(deepcopy(settings[term.pop('setting')]))
+    del metadata['field_settings']
+    return metadata
+
+
+def original_recipe_records(metadata, samples, knob_names):
+    """Translate default samples only, checking the original conventions."""
+    metadata = expanded_field_records(metadata)
+    assert metadata.pop('installations') == [samples['recipe']]
+    assert not metadata.keys() & samples['recipe'].keys()
+    metadata.update(samples['recipe'])  # The original recipe stored these values at the top level.
     # Compare the unchanged single-magnet fixture while retaining the old source's wording.
     metadata['assumptions'] = [
         'Contiguous pieces of the same family share errors across zero-length inserts.'
         if text == 'Independent magnets have independent errors; Xsuite slices use their parent.' else text
-        for text in metadata['assumptions']]
+        for text in samples['assumptions']]
     metadata['assumptions'] = [
         'Lattice-frame harmonics; alternate dipole a2/b3/a4 and quad dx signs.'
         if text == 'Field reference_frame is explicit; magnetic-centre shifts retain the inherited arc signs.' else text
         for text in metadata['assumptions']]
     assert 'field_error_summary' not in metadata and 'misalignment_error_summary' not in metadata
     metadata.pop('girder_roll_variables', None)
-    metadata['knobs'] = sorted({original_error_name(name) for name in metadata['knobs']})
-    counts = Counter()
-    for category, count in metadata['counts'].items():
-        counts[ORIGINAL_CATEGORIES.get(category, category)] += count
-    metadata['counts'] = dict(counts)
+    metadata['knobs'] = sorted({original_error_name(name) for name in knob_names})
+    assert 'counts' not in metadata
     for variables in metadata['bpm_alignment_variables'].values():
         for attr, variable in variables.items():
             variables[attr] = original_error_name(variable)
 
     def random_values(values):
-        assert all(value['systematic'] == 0. for value in values.values())
+        assert all(value.get('systematic', 0.) == 0. for value in values.values())
         return [values[axis]['random'] for axis in ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad')]
 
     def convert(record):
@@ -139,7 +152,7 @@ def original_recipe_records(metadata):
         record.pop('main_is_skew', None)
         if 'category' in record:
             record['category'] = ORIGINAL_CATEGORIES.get(record['category'], record['category'])
-        record['alignment'] = random_values(record['alignment'])
+        record['alignment'] = random_values(expanded_alignment(record))
         if 'magnetic_centre' in record:
             centre = record['magnetic_centre']
             assert centre['shift_y']['systematic'] == 0.
@@ -154,15 +167,19 @@ def original_recipe_records(metadata):
             assert term['reference_frame'] == 'line'
             assert term['units'] == '1e-4'
             assert term['B_ref'] is None and term['integrated'] is None
-            assert term['reference_radius'] == metadata['reference_radius_m']
+            assert term['reference_radius_m'] == metadata['reference_radius_m']
             assert term['truncation'] == metadata['gaussian_cut']
             assert term['switch'] is None
             record['field_units'][harmonic] = [term['systematic'], term['random']]
         for piece in record.get('element_errors', {}).values():
             convert(piece)
 
-    for record in metadata['magnets'].values():
+    for name, record in metadata['magnets'].items():
+        record['names'] = [name]
+        record['arc_index'] = samples['magnets'][name]['arc_index']
+        record.setdefault('girder', None)
         convert(record)
+    metadata['counts'] = dict(Counter(m['category'] for m in metadata['magnets'].values()))
     for name, values in metadata['girders'].items():
         metadata['girders'][name] = random_values(values)
     for values in metadata['bpm_samples'].values():

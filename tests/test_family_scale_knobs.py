@@ -65,9 +65,9 @@ def test_default_additive_mode_uses_existing_knob_names_and_switches(knobs, line
     line['quad_base'] = .3
     assert line['qf'].k1 == pytest.approx(.6)
     groups = line.metadata['correction_knobs']
-    assert groups['tunes']['type'] == groups['chromaticity']['type'] == 'additive'
-    assert groups['tunes']['units'] == 'm^-2'
-    assert groups['chromaticity']['units'] == 'm^-3'
+    assert groups['tunes']['operation'] == groups['chromaticity']['operation'] == 'additive'
+    assert groups['tunes']['knob_units'] == 'm^-2'
+    assert groups['chromaticity']['knob_units'] == 'm^-3'
 
 
 def test_chromaticity_uses_model_selected_variables(knobs, line):
@@ -82,7 +82,7 @@ def test_chromaticity_uses_model_selected_variables(knobs, line):
     line[controls[0]] = 2.
     assert line['sf1'].k2 == pytest.approx(.6)
     assert line['sf2'].k2 == pytest.approx(.2)
-    assert line.metadata['correction_knobs']['chromaticity']['family_knobs'] == families
+    assert line.metadata['correction_knobs']['chromaticity']['strength_variables'] == families
 
 
 def test_second_order_chromaticity_uses_model_selected_controls(knobs, line):
@@ -165,7 +165,7 @@ def test_chromaticity_scales_follow_the_signed_family_excitation(knobs, line):
     assert line['sd1'].k2 == pytest.approx(-.6)
 
 
-def test_scales_and_nominal_values_survive_native_reload(knobs, line, tmp_path):
+def test_scales_and_matched_values_survive_native_reload(knobs, line, tmp_path):
     knobs.install_tune_knobs(line, type='scale')
     knobs.install_chromaticity_knobs(line, type='scale')
     line['kqf2_tune_corr'] = 1.05
@@ -177,9 +177,9 @@ def test_scales_and_nominal_values_survive_native_reload(knobs, line, tmp_path):
     assert loaded['sd1'].k2 == pytest.approx(-.27)
     groups = loaded.metadata['correction_knobs']
     for name in ['tunes', 'chromaticity']:
-        assert groups[name]['units'] == '1'
-        assert groups[name]['type'] == 'scale'
-        loaded.set(groups[name]['nominal_values'])
+        assert groups[name]['knob_units'] == '1'
+        assert groups[name]['operation'] == 'scale'
+        loaded.set(groups[name]['matched_knob_values'])
     assert loaded['qf'].k1 == pytest.approx(.4)
     assert loaded['sd1'].k2 == pytest.approx(-.3)
     loaded['quad_base'] = .3

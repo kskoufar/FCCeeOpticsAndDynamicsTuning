@@ -8,6 +8,8 @@ import numpy as np
 import pytest
 import xtrack as xt
 
+from lattice_preparation.knobs import knob_magnet_groups
+
 
 @pytest.fixture
 def optics_installer(monkeypatch):
@@ -24,7 +26,9 @@ def test_install_optics_knobs_preserves_families_and_groups_repeated_elements(op
     line['on_corr_optics'] = 0.
     knobs = optics_installer(line)
     assert knobs == ['dk1_corr_optics_qf', 'dk1_corr_optics_qd']
-    assert line.metadata['correction_knobs']['optics']['quadrupoles'] == ['qf', 'qd']
+    record = line.metadata['correction_knobs']['optics']
+    assert 'quadrupoles' not in record
+    assert knob_magnet_groups(line, record) == [['qf'], ['qd']]
     assert line['on_corr_optics'] == 1.
     assert all(line[knob] == 0. for knob in knobs)
     line[knobs[0]] = .03

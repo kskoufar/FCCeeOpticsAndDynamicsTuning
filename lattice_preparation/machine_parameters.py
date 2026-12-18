@@ -19,20 +19,25 @@ from circuits_and_families import build_sections
 
 
 def prepare_beam_inputs(tag, mode):
-    """Read the local operating point. If missing, save this mode's inputs from its ACC-model tag."""
+    """Read the local operating point or create it from the tag with the project's length factor."""
     path = lattice_io.machine_parameters_input_path(tag, mode)
     if path.is_file():
         return lattice_io.read_yaml(path)
 
     definitions = lattice_io.get_mode_definitions(tag)
     point = _read_operating_point(definitions, mode, tag)
+    header = f'# Generated from ACC-models at {tag}. Energy in GeV, RF frequency in Hz.\n'
+    if tag == 'LCC_108.4.0' and mode in ('z', 't'):
+        header += (f'# Use the unscaled nohg_nocw equilibrium at {mode.upper()}. '
+                   f"The ACC-model tag uses {point['bs_lengthening']}.\n")
+        point['bs_lengthening'] = 1.0
     inputs = {'mode_dict': {mode: point}}
 
     path.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=path.parent) as staging:
         temp = Path(staging) / path.name
         with temp.open('w') as output:
-            output.write(f'# Generated from ACC-models at {tag}. Energy in GeV, RF frequency in Hz.\n')
+            output.write(header)
             yaml.safe_dump(inputs, output, sort_keys=False)
         temp.replace(path)
     return inputs

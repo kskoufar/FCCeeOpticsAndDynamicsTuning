@@ -8,6 +8,8 @@ import pytest
 import xdeps as xd
 import xtrack as xt
 
+from lattice_preparation.knobs import knob_magnet_groups
+
 
 @pytest.fixture
 def module(monkeypatch):
@@ -47,8 +49,9 @@ def test_k3_trims_follow_controlled_quadrupoles_and_reload(module, tmp_path):
     circuit = line.metadata['correction_knobs']['second_order_chrom']
     assert circuit['units'] == 'm^-4'
     assert circuit['family_knobs'] == ['kqf2', 'kqd1']
-    assert [set(group) for group in circuit['quadrupole_groups']] == [
-        {'qf2a.0', 'qf2a.1', 'qf3a.0'}, {'qd1a.0', 'qd1am.0'}]
+    assert 'quadrupole_groups' not in circuit
+    assert knob_magnet_groups(line, circuit) == [
+        ['qf2a.0', 'qf2a.1', 'qf3a.0'], ['qd1a.0', 'qd1am.0']]
     line.set(knobs, [4., -2.])
     line['existing_octupole'] = .4
     np.testing.assert_allclose([line[n].knl[3] for n in names], [4.4, 12., 8., -4., -3., 0., 0.])

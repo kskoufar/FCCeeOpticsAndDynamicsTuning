@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FCC-ee lattice metadata</title>
+<style>
+  :root {color-scheme:light; --ink:#152f48; --muted:#4e6579; --teal:#006e67; --line:#d5dfe6}
+  * {box-sizing:border-box}
+  body {margin:0; color:var(--ink); background:#f4f7fa; font:15px/1.5 system-ui,sans-serif}
+  header {background:#112c46; color:white; border-bottom:4px solid #37b9aa}
+  main,.head {width:min(1150px,93%); margin:auto; padding:25px 0}
+  .head,.row,nav,.filters {display:flex; align-items:center; gap:12px; flex-wrap:wrap}
+  .head,.row {justify-content:space-between}
+  #model {color:#93e1d6; font-size:13px; font-weight:650; letter-spacing:.09em}
+  h1,h2,p {margin:0}
+  h1 {font-size:clamp(24px,3vw,33px); letter-spacing:-.03em}
+  h2 {font-size:20px}
+  button,input,select {font:inherit; color:inherit; border:1px solid var(--line); border-radius:7px; padding:8px 14px; background:white}
+  button,select,summary {cursor:pointer}
+  button {font-weight:600}
+  button:hover:enabled,select:hover {border-color:var(--teal); color:var(--teal)}
+  button:disabled {opacity:.45; cursor:default}
+  #beams {display:flex; flex-wrap:wrap; gap:5px}
+  #beams button {color:#e2eef8; border-color:#577088; background:transparent}
+  #beams button[aria-pressed=true],#beams button:hover {background:white; color:var(--ink)}
+  code,pre {font:14px/1.5 ui-monospace,Menlo,Consolas,monospace; overflow-wrap:anywhere}
+  #groups {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(238px,100%),1fr)); gap:12px; margin-bottom:24px}
+  #groups button {text-align:left; padding:15px 16px; display:grid; gap:5px}
+  #groups button[aria-pressed=true] {background:#e8f7f4; border-color:var(--teal); box-shadow:inset 0 0 0 1px var(--teal)}
+  #groups strong {font-size:19px; font-weight:650; font-variant-numeric:tabular-nums}
+  #groups code {font-weight:600; color:var(--teal)}
+  small,#count,#page {font-size:13px; color:var(--muted); font-weight:450}
+  #groups .omitted {color:#994600; font-weight:600}
+  #description {color:var(--muted); margin-top:5px; max-width:92ch}
+  .filters {margin:18px 0 12px}
+  #search {flex:1; min-width:min(280px,100%)}
+  select {max-width:100%}
+  nav {gap:8px}
+  nav button {font-size:14px; padding:6px 11px}
+  #results {background:white; border:1px solid var(--line); border-radius:9px; margin:10px 0; overflow:hidden}
+  summary {padding:11px 16px; overflow-wrap:anywhere}
+  summary:hover,details[open]>summary {background:#edf4f8}
+  summary code {font-weight:600}
+  summary span {font-size:14px; color:var(--muted); margin-left:16px}
+  #results details+details {border-top:1px solid var(--line)}
+  .data {padding:12px 18px; border-top:1px solid var(--line)}
+  .path {color:var(--teal); user-select:all}
+  table {width:100%; border-collapse:collapse; margin:2px 0 14px; text-align:left; table-layout:fixed}
+  th,td {padding:7px 12px; border-bottom:1px solid var(--line); overflow-wrap:anywhere}
+  th {color:var(--teal); background:#e8f7f4; font-size:14px}
+  td {font:14px/1.5 ui-monospace,Menlo,Consolas,monospace}
+  .connections {max-height:42vh; overflow:auto; margin:6px 0 15px}
+  .connections th {position:sticky; top:0}
+  .connections td {vertical-align:top}
+  .connections th:first-child {width:40%}
+  .fields {overflow-x:auto}
+  .fields table {table-layout:auto}
+  .fields th {white-space:nowrap}
+  .fields caption {text-align:left; color:var(--muted); font-size:14px; padding:0 0 8px}
+  .fields button {padding:3px 10px; color:var(--teal); font:inherit; border-color:#94c8c3}
+  .fields button[aria-expanded=true] {background:var(--teal); color:white}
+  .fields small {display:block; font:12px/1.5 system-ui,sans-serif}
+  .fields pre {max-height:32vh; white-space:pre-wrap}
+  pre {margin:10px 0 0; padding:12px; border-radius:6px; background:#f4f7fa; max-height:55vh; overflow:auto}
+  #source {margin:22px 0; border-top:1px solid var(--line); font-size:14px; color:var(--muted); overflow-wrap:anywhere}
+  #source summary {padding-left:0; font-weight:600}
+  #files {display:grid; gap:5px}
+  #status {padding:14px 0}
+  @media(max-width:860px) {
+    .fields table {table-layout:fixed}
+    .fields thead {position:absolute; clip-path:inset(100%)}
+    .fields tr:not([hidden]) {display:grid; grid-template-columns:repeat(4,minmax(0,1fr))}
+    .fields td {padding:5px 8px; border:0}
+    .fields td:nth-child(-n+3) {background:#e8f7f4}
+    .fields td:nth-child(3) {grid-column:span 2}
+    .fields td[colspan] {grid-column:1/-1; background:white}
+    .fields td[data-label]::before {content:attr(data-label); display:block; color:var(--teal); font:600 12px/1.6 system-ui,sans-serif}
+  }
+  @media(max-width:540px) {
+    .fields tr:not([hidden]) {grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
+  @media(max-width:640px) {
+    #groups {grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px}
+    #groups button {padding:9px; gap:2px}
+    #groups code {font-size:12px}
+    #groups strong {font-size:15px}
+    summary span {display:block}
+  }
+</style>
+<header>
+  <div class="head">
+    <div><div id="model">FCC-ee</div><h1>Lattice metadata</h1></div>
+    <div id="beams" role="group" aria-label="Beam"></div>
+  </div>
+</header>
+<main>
+  <p role="status" id="status">Loading the metadata…</p>
+  <noscript>Enable JavaScript to read the embedded dictionaries.</noscript>
+  <div id="viewer" hidden>
+    <div id="groups" role="group" aria-label="Metadata dictionary"></div>
+    <div class="row">
+      <h2 id="heading"></h2>
+      <button id="download">Download full metadata ↓</button>
+    </div>
+    <p id="description"></p>
+    <div class="filters">
+      <input type="search" id="search" aria-label="Search keys and values" placeholder="Search by name, key or value">
+      <select id="section" aria-label="Section"></select>
+      <label><input type="checkbox" id="all"> All dictionaries</label>
+    </div>
+    <div class="row">
+      <p id="count" aria-live="polite"></p>
+      <nav aria-label="Results pages">
+        <button id="prev">Previous</button><span id="page"></span><button id="next">Next</button>
+      </nav>
+    </div>
+    <div id="results"></div>
+    <details id="source">
+      <summary>Source files and SHA-256 checksums</summary>
+      <div id="files"></div>
+    </details>
+  </div>
+</main>
+<script type="application/json" id="data">__BEAM_DATA__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const beams = JSON.parse($("data").textContent);
+const descriptions = {
+  __proto__: null,
+  magnets_by_family: ["Magnet families", "Find a magnet by its family, circuit, region, category or element name. Open a row to see all elements in that group.", "families"],
+  correction_knobs: ["Correction knobs", "Open a group to see the strength variables or magnets controlled by each knob. Search by knob or magnet name to narrow the table. Magnet lists are reconstructed for this report.", "groups"],
+  tuning_errors: ["Error settings and samples", "Open a magnet or BPM to see its errors at installation, even when switches are off. Alignment definitions refer to MAGNET_MISALIGNMENT_ERRORS in the input YAML. Field and BPM prescriptions refer to FIELD_ERRORS and BPM_READOUT_ERRORS. Field setting numbers refer to field_settings in the line. All indices start at 0.", "sections"],
+  nominal_fields: ["Initial magnet strengths", "Look up the integrated main strength recorded for each magnet before field errors. A change to the live strength leaves this reference unchanged.", "magnets"]
+};
+const pageSize = 12;
+let current, group, metadata, payload, entries, matches, page;
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+// Keep each circuit and knob group intact. Split large error tables at their original keys.
+function indexValue(path, value) {
+  const isObject = value !== null && typeof value === "object";
+  const keys = isObject ? Object.keys(value) : [];
+  const [key, section] = path;
+  const table = key !== "magnets_by_family" && key !== "correction_knobs";
+  const split = keys.length && (path.length === 1 || (table && keys.length > 100) ||
+      (key === "magnets_by_family" && path.length === 2 && Array.isArray(value)) ||
+      (key === "tuning_errors" && path.length === 2 && ["field_settings", "bpm_samples"].includes(section)));
+  const json = split ? "" : JSON.stringify(value);
+  if (split || (table && keys.length && json.length > 8000)) {
+    for (const name of keys) indexValue([...path, Array.isArray(value) ? Number(name) : name], value[name]);
+    return;
+  }
+  const lookup = path.map(k => "[" + JSON.stringify(k) + "]").join("");
+  const connections = key === "correction_knobs" ? current.connections[section] : null;
+  const setting = key === "tuning_errors" && section === "field_settings" && path.length === 3
+    ? "field_settings[" + path[2] + "] " + prescription(value) : "";
+  const bpmRule = key === "tuning_errors" && section === "bpm_samples" && value?.prescription_index != null
+    ? "BPM_READOUT_ERRORS[" + value.prescription_index + "]" : "";
+  const search = [lookup, json, connections, setting, bpmRule].join(" ").toLowerCase();
+  entries.push({key, section, path, lookup, value, connections, bpmRule, search});
+}
+
+function prescription(setting) {
+  return setting.prescription_index == null ? "Direct input" : "FIELD_ERRORS[" + setting.prescription_index + "]";
+}
+
+function preview(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (value.harmonic && "prescription_index" in value)
+    return [value.harmonic, value.prescription_name, prescription(value), value.signs?.region,
+            value.signs?.aperture && "Aperture " + value.signs.aperture].filter(Boolean).join("  ·  ");
+  if (Array.isArray(value.elements)) {
+    const size = value.elements.length;
+    return [value.circuit, value.region, value.category, size + (size === 1 ? " element" : " elements")].filter(Boolean).join("  ·  ");
+  }
+  if (Array.isArray(value.knob_names))
+    return [value.knob_names.length + " knobs", value.operation, value.knob_units].filter(Boolean).join("  ·  ");
+  if (Array.isArray(value.knobs))
+    return [value.knobs.length.toLocaleString() + " commands", value.field, value.units].filter(Boolean).join("  ·  ");
+  if (value.category) return value.category;
+  if ("initial_strength" in value) return "initial_strength = " + value.initial_strength;
+  if (Array.isArray(value)) return value.length.toLocaleString() + " entries";
+  const keys = Object.keys(value);
+  return keys.length ? keys.slice(0, 5).join("  ·  ") + (keys.length > 5 ? " …" : "") : "Empty dictionary";
+}
+
+function showStrengthPairs(data, record) {
+  const variables = record.strength_variables ?? record.family_knobs;
+  const names = record.knob_names ?? record.knobs;
+  const mapping = record.knob_by_strength_variable ?? record.knob_by_family;
+  if (!Array.isArray(variables) || !Array.isArray(names)) return;
+  if (!mapping && variables.length !== names.length) return;
+  const table = document.createElement("table");
+  table.createTHead().insertRow().append(element("th", "Strength variable"), element("th", "Correction knob"));
+  const body = table.createTBody();
+  variables.forEach((variable, i) => {
+    const name = mapping ? mapping[variable] : names[i];
+    body.insertRow().append(element("td", variable), element("td", name));
+  });
+  data.append(table);
+}
+
+function showMagnets(data, connections) {
+  const query = $("search").value.trim().toLowerCase();
+  const matches = connections.map(([knob, names]) => [knob, knob.toLowerCase().includes(query)
+    ? names : names.filter(name => name.toLowerCase().includes(query))]).filter(([, names]) => names.length);
+  const rows = matches.length ? matches : connections;
+  const count = list => list.reduce((sum, [, names]) => sum + names.length, 0);
+  const total = count(connections);
+  const shown = count(rows);
+  const prefix = shown === total ? "" : shown.toLocaleString() + " of ";
+  data.append(element("strong", prefix + total.toLocaleString() + " magnet connections · report only"));
+  const box = element("div", "", "connections");
+  const table = document.createElement("table");
+  table.createTHead().insertRow().append(element("th", "Correction knob"), element("th", "Connected magnets"));
+  const body = table.createTBody();
+  for (const [knob, names] of rows) {
+    const label = names.length > 1 ? knob + " (" + names.length.toLocaleString() + ")" : knob;
+    body.insertRow().append(element("td", label), element("td", names.join(", ")));
+  }
+  box.append(table);
+  data.append(box);
+}
+
+function showFieldErrors(data, fields) {
+  const box = element("div", "", "fields");
+  const table = document.createElement("table");
+  table.createCaption().textContent = "Select a setting number to see its full record. Draw shows the sampled random coefficient rounded to six significant digits.";
+  const header = table.createTHead().insertRow();
+  for (const label of ["Harmonic", "Setting", "Prescription", "Systematic", "Random σ", "Draw", "Units"])
+    header.append(element("th", label));
+  const body = table.createTBody();
+  for (const [harmonic, draws] of Object.entries(fields)) {
+    for (const draw of draws) {
+      const setting = metadata.tuning_errors.field_settings?.[draw.setting];
+      if (!setting) continue;
+      const row = body.insertRow();
+      row.insertCell().textContent = harmonic;
+      const button = element("button", draw.setting);
+      button.setAttribute("aria-label", "Show field_settings[" + draw.setting + "] for " + harmonic);
+      button.setAttribute("aria-expanded", "false");
+      row.insertCell().append(button);
+      const source = row.insertCell();
+      source.textContent = setting.prescription_name || prescription(setting);
+      if (setting.prescription_name) source.append(element("small", prescription(setting)));
+      const sampled = Number.isFinite(draw.random) ? Number(draw.random.toPrecision(6)) : draw.random;
+      for (const value of [setting.systematic, setting.random_sigma, sampled, setting.units])
+        row.insertCell().textContent = value ?? "—";
+      for (const cell of row.cells) cell.dataset.label = header.cells[cell.cellIndex].textContent;
+      if (draw.status) row.cells[0].append(element("small", draw.status));
+      const detail = body.insertRow();
+      detail.hidden = true;
+      button.onclick = () => {
+        detail.hidden = !detail.hidden;
+        button.setAttribute("aria-expanded", String(!detail.hidden));
+        if (detail.cells.length) return;
+        const cell = detail.insertCell();
+        cell.colSpan = header.cells.length;
+        const pre = document.createElement("pre");
+        cell.append(element("code", "field_settings[" + draw.setting + "]", "path"), pre);
+        showValue(pre, setting);
+      };
+    }
+  }
+  if (body.rows.length) {
+    box.append(table);
+    data.prepend(box);
+  }
+}
+
+function showValue(pre, value) {
+  const json = JSON.stringify(value, null, 2);
+  const query = $("search").value.trim().toLowerCase();
+  const index = query ? json.toLowerCase().indexOf(query) : -1;
+  if (index < 0) {
+    pre.textContent = json;
+    return;
+  }
+  const hit = element("mark", json.slice(index, index + query.length));
+  pre.append(json.slice(0, index), hit, json.slice(index + query.length));
+  pre.scrollTop = hit.getBoundingClientRect().top - pre.getBoundingClientRect().top - 60;
+}
+
+function showPage(n) {
+  page = n;
+  const pages = Math.max(1, Math.ceil(matches.length / pageSize));
+  const start = n * pageSize;
+  $("prev").disabled = !n;
+  $("next").disabled = n + 1 >= pages;
+  $("page").textContent = (n + 1) + " / " + pages;
+  $("count").textContent = matches.length === 1 ? "1 record" : matches.length ?
+    (start + 1) + "–" + Math.min(start + pageSize, matches.length) + " of " + matches.length.toLocaleString() + " records" :
+    "No matching entries. Try another search or select all dictionaries.";
+  $("results").replaceChildren();
+  for (const item of matches.slice(start, start + pageSize)) {
+    const row = document.createElement("details");
+    const title = document.createElement("summary");
+    const label = item.path.slice($("all").checked || item.path.length === 1 ? 0 : 1).join(" / ");
+    let summary = preview(item.value);
+    const counts = item.key === "tuning_errors" && item.section === "counts";
+    const errorKnobs = item.key === "tuning_errors" && item.section === "knobs";
+    if (errorKnobs) summary += "  ·  report only";
+    if (counts && item.path.length === 2) {
+      const total = Object.values(item.value).reduce((sum, n) => sum + n, 0);
+      summary = total.toLocaleString() + (total === 1 ? " magnet" : " magnets") + "  ·  report only";
+    }
+    if (item.connections?.length && item.section === "orbit")
+      summary = item.connections.length.toLocaleString() + " knobs";
+    if (item.key === "tuning_errors" && item.section === "installations" && item.value?.length === 1)
+      summary = item.value[0].source + "  ·  seed " + item.value[0].seed;
+    if (item.bpmRule)
+      summary = [item.value.prescription_name, item.bpmRule].filter(Boolean).join("  ·  ");
+    title.append(element("code", label), element("span", summary));
+    const data = element("div", "", "data");
+    if (counts)
+      data.append(element("p", "Calculated from the magnet records. Each magnet counts once, even when several errors apply."));
+    if (errorKnobs) {
+      const lookup = typeof item.value === "string" ? "line[" + JSON.stringify(item.value) + "]" : "errors.error_knob_names(line)";
+      data.append(element("small", "The list is built from line variables. Read " +
+          (typeof item.value === "string" ? "this switch" : "the list") + " in Python"),
+          document.createElement("br"), element("code", lookup, "path"), document.createElement("br"));
+    }
+    if (item.bpmRule)
+      data.append(element("p", "Residual shifts are in metres and roll is in radians. Omitted systematic offsets are zero."));
+    if (item.key === "correction_knobs" && ["tunes", "chromaticity"].includes(item.section))
+      showStrengthPairs(data, item.value);
+    const pre = document.createElement("pre");
+    row.ontoggle = () => {
+      if (!row.open || pre.hasChildNodes()) return;
+      if (item.key === "tuning_errors" && item.section === "magnets" && item.value?.field_errors)
+        showFieldErrors(data, item.value.field_errors);
+      if (item.connections?.length) {
+        const magnets = document.createElement("div");
+        showMagnets(magnets, item.connections);
+        data.prepend(magnets);
+      }
+      showValue(pre, item.value);
+    };
+    const saved = !counts && !errorKnobs && current.saved.includes(item.key);
+    let lookup = (saved ? "line.metadata" : "metadata") + item.lookup;
+    if (saved && item.key === "tuning_errors" && item.section === "bpm_alignment_variables")
+      lookup = lookup.replace('line.metadata["tuning_errors"]["bpm_alignment_variables"]', "errors.get_bpm_alignment_variables(line)");
+    if (saved && item.key === "tuning_errors" && item.section === "sextupole_trim_errors") {
+      if (item.path.length === 2)
+        lookup = "[errors.expanded_trim_model(m) for m in " + lookup + "]";
+      else if (item.path.length === 3 || item.path[3] === "elements")
+        lookup = lookup.replace(/^(.*?\[\d+\])/, "errors.expanded_trim_model($1)");
+    }
+    if (saved && item.key === "tuning_errors" && item.section === "magnets" && item.value?.alignment && item.value.category)
+      data.append(element("small", "Full alignment in Python"), document.createElement("br"),
+                  element("code", "errors.expanded_alignment(" + lookup + ")", "path"), document.createElement("br"));
+    data.append(element("small", saved ? "Python lookup on the reloaded line" : "HTML only · load the downloaded JSON as metadata"),
+                document.createElement("br"),
+                element("code", lookup, "path"), pre);
+    row.append(title, data);
+    $("results").append(row);
+  }
+}
+
+function filter() {
+  const all = $("all").checked;
+  $("section").hidden = all || $("section").length <= 1;
+  const section = $("section").value;
+  const query = $("search").value.trim().toLowerCase();
+  matches = entries.filter(item => (all || (item.key === group && (!section || item.section === section)))
+      && item.search.includes(query));
+  showPage(0);
+}
+
+function chooseGroup(key) {
+  group = key;
+  for (const button of $("groups").children)
+    button.setAttribute("aria-pressed", button.dataset.key === key);
+  const [heading, text] = descriptions[key] || [key, "Open a record for its complete value and Python lookup."];
+  $("heading").textContent = heading;
+  $("description").textContent = text;
+  $("section").replaceChildren(new Option("All sections", ""));
+  if (key === "tuning_errors" || key === "correction_knobs")
+    for (const name of Object.keys(metadata[key])) $("section").add(new Option(name, name));
+  $("search").value = "";
+  $("all").checked = false;
+  filter();
+}
+
+async function chooseBeam(beam) {
+  current = beam;
+  for (const [i, button] of Array.from($("beams").children).entries())
+    button.setAttribute("aria-pressed", beams[i] === beam);
+  const energy = beam.energy ? (beam.energy / 1e9) + " GeV" : "";
+  $("model").textContent = ["FCC-ee", beam.model, beam.mode.toUpperCase(), energy, beam.line].filter(Boolean).join("   /   ");
+  $("viewer").hidden = true;
+  $("status").hidden = false;
+  $("status").textContent = "Loading the metadata…";
+  try {
+    const bytes = Uint8Array.from(atob(beam.metadata), c => c.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const blob = await new Response(stream).blob();
+    const data = JSON.parse(await blob.text());
+    if (current !== beam) return;
+    metadata = data;
+    payload = blob;
+    entries = [];
+    $("files").replaceChildren();
+    for (const file of beam.files)
+      $("files").append(element("strong", file.name), element("code", file.sha256));
+    $("groups").replaceChildren();
+    for (const [key, value] of Object.entries(metadata)) {
+      indexValue([key], value);
+      const count = value && typeof value === "object" ? Object.keys(value).length : 1;
+      const label = descriptions[key]?.[2] || "entries";
+      const button = document.createElement("button");
+      button.dataset.key = key;
+      button.append(element("code", key), element("strong", count.toLocaleString() + " " + label),
+        beam.saved.includes(key) ? element("small", "JSON + HTML") : element("small", "HTML only", "omitted"));
+      button.onclick = () => chooseGroup(key);
+      $("groups").append(button);
+    }
+    const keys = Object.keys(metadata);
+    if (!keys.length) {
+      $("status").textContent = "This line has no metadata.";
+      return;
+    }
+    chooseGroup(keys.includes(group) ? group : keys[0]);
+    $("status").hidden = true;
+    $("viewer").hidden = false;
+  } catch (error) {
+    if (current === beam)
+      $("status").textContent = "Unable to open the embedded metadata. Use a browser with gzip DecompressionStream support. " + error.message;
+  }
+}
+
+$("download").onclick = () => {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(payload);
+  link.download = (current.line || current.beam || "line") + "_metadata.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+};
+$("all").onchange = $("section").onchange = $("search").oninput = filter;
+$("prev").onclick = () => showPage(page - 1);
+$("next").onclick = () => showPage(page + 1);
+for (const beam of beams) {
+  const label = {p:"Positrons (e⁺)", e:"Electrons (e⁻)"}[beam.beam] || beam.line || "Selected line";
+  const button = element("button", label);
+  button.onclick = () => chooseBeam(beam);
+  $("beams").append(button);
+}
+chooseBeam(beams[0]);
+</script>
+</html>

@@ -62,7 +62,10 @@ def test_family_trims_select_one_beam(mode, beam, kind, section, install, elemen
         assert getattr(line[f'magnet_{family}.{beam}'], field) == pytest.approx(expected)
         assert getattr(env[other][f'magnet_{family}.{other}'], field) == original
     record = 'tunes' if section == 'TUNE' else 'chromaticity'
-    assert line.metadata['correction_knobs'][record]['family_knobs'] == [f'{family}.{beam}' for family in families]
+    entry = line.metadata['correction_knobs'][record]
+    assert entry['strength_variables'] == [f'{family}.{beam}' for family in families]
+    assert entry['knob_names'] == names
+    assert 'role' not in entry and 'knob_by_strength_variable' not in entry
 
 
 @pytest.mark.parametrize('suffix,install,group', [
@@ -89,17 +92,19 @@ def test_saved_trim_extension_and_repeat(line, suffix, install, group, mode, tmp
     assert line['q3'].k1 == pytest.approx(-.06 if mode == 'scale' else -.2)
     assert line[first] == .6
     assert line[second] == (1. if mode == 'scale' else 0.)
-    assert line.metadata['correction_knobs'][group]['knobs'] == [first, second]
+    assert line.metadata['correction_knobs'][group]['knob_names'] == [first, second]
     assert line[switch] == .3
 
 
 def test_confirm_modes_and_legacy_additive_from_actual_family_expression(line):
     knobs.install_tune_knobs(line, families=['kf'])
-    saved = line.metadata['correction_knobs']['tunes']
-    del saved['type']
-    saved['source_note'] = 'upstream'
+    line.metadata['correction_knobs']['tunes'] = dict(
+        family_knobs=['kf'], knobs=['kf_tune_corr'], units='m^-2', source_note='upstream')
     knobs.install_tune_knobs(line, families=['kf'])
-    assert line.metadata['correction_knobs']['tunes']['source_note'] == 'upstream'
+    entry = line.metadata['correction_knobs']['tunes']
+    assert entry['source_note'] == 'upstream'
+    assert entry['operation'] == 'additive' and entry['strength_variables'] == ['kf']
+    assert 'family_knobs' not in entry
     del line.metadata['correction_knobs']['tunes']
     line['kf_tune_corr'] = .1
     knobs.install_tune_knobs(line, families=['kf'])
@@ -109,6 +114,40 @@ def test_confirm_modes_and_legacy_additive_from_actual_family_expression(line):
     with pytest.raises(ValueError, match='additive.*requested mode is scale'):
         knobs.install_tune_knobs(line, families=['kd', 'kf'], type='scale')
     assert 'kd_tune_corr' not in line.vars
+
+
+@pytest.mark.parametrize('group,install', [
+    ('tunes', knobs.install_tune_knobs),
+    ('chromaticity', knobs.install_chromaticity_knobs),
+])
+def test_shared_knob_reuses_legacy_mapping_and_matched_values(line, tmp_path, group, install):
+    from optics_tuning.workflows.correction_workflow import nominal_family_settings
+
+    recipe = dict(switch='enabled', knobs=[
+        dict(knob_name='pair', targets=[dict(variables=['kf', 'kd'])])])
+    install(line, recipe, type='scale')
+    legacy = dict(family_knobs=['kf', 'kd'], knobs=['pair'], type='scale', units='1',
+                  role='family_strength', knob_by_family={'kd': 'pair', 'kf': 'pair'},
+                  nominal_values={'pair': 1.04}, nominal_switch_value=.6)
+    line.metadata['correction_knobs'][group] = deepcopy(legacy)
+    path = tmp_path / 'old.json'
+    line.to_json(path)
+    loaded = xt.load(path, with_progress=False)
+    expected = {'pair': 1.04, 'enabled': .6}
+    assert nominal_family_settings(loaded.metadata['correction_knobs']) == expected
+    install(loaded, recipe, type='scale', check_only=True)
+    assert loaded.metadata['correction_knobs'][group] == legacy
+    for _ in range(2):
+        assert install(loaded, recipe, type='scale') == ['pair']
+        groups = loaded.metadata['correction_knobs']
+        assert groups[group] == dict(strength_variables=['kf', 'kd'], knob_names=['pair'],
+                                     operation='scale', knob_units='1',
+                                     knob_by_strength_variable={'kf': 'pair', 'kd': 'pair'},
+                                     matched_knob_values={'pair': 1.04}, matched_switch_value=.6)
+        assert nominal_family_settings(groups) == expected
+    loaded.set(expected)
+    assert loaded['q1'].k1 == pytest.approx(.4 * 1.04 * .6)
+    assert loaded['q3'].k1 == pytest.approx(-.2 * 1.04 * .6)
 
 
 def test_scale_incompatible_with_additive_and_bare_name(line):
@@ -128,7 +167,7 @@ def test_external_additive_trim_with_zero_base(line):
     line.ref['kf'] = line.ref['on_tune_corr'] * line.ref['kf_tune_corr']
     knobs.install_tune_knobs(line, families=['kf'])
     assert line['q1'].k1 == .01
-    assert line.metadata['correction_knobs']['tunes']['type'] == 'additive'
+    assert line.metadata['correction_knobs']['tunes']['operation'] == 'additive'
 
 
 @pytest.mark.parametrize('install,suffix', [(knobs.install_tune_knobs, 'tune'),

@@ -87,7 +87,7 @@ def install_second_order_chrom_knobs(line):
     circuits = line.metadata.setdefault('correction_knobs', {})
     circuits['second_order_chrom'] = dict(
         knobs=list(KNOBS), family_knobs=list(ARC_QUADRUPOLE_KNOBS),
-        quadrupole_groups=groups, units='m^-4')
+        field='knl[3]', units='m^-4')
     circuits.setdefault('switches', {})['second_order_chrom'] = SWITCH
     return list(KNOBS)
 

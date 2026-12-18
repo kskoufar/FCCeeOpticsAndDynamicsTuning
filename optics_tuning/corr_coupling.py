@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import xtrack as xt
 
+from lattice_preparation.knobs import knob_magnet_groups
 from optics_tuning.correction_optimizer import CorrectionOptimizer
 from optics_tuning.response_builders import combine_corrector_responses, skew_quadrupole_response
 
@@ -36,7 +37,7 @@ def build_coupling_corr_optimizer(line, reference, *, observation_names, ip_name
     circuits = line.metadata['correction_knobs']['coupling']
     knobs = circuits['knobs']
     response, scales = prepare_coupling_response(
-        line, reference, circuits['magnet_groups'], observation_names,
+        line, reference, knob_magnet_groups(line, circuits), observation_names,
         knobs=knobs, log=log, **twiss_kwargs)
 
     targets = []
@@ -141,13 +142,13 @@ def prepare_coupling_response(
     """
     records = line.metadata['correction_knobs']
     record = records['coupling']
-    groups = record.get('element_groups')
-    if groups is None:
+    if 'magnet_groups' in record and 'element_groups' not in record:
         # A legacy skew coil may be split across adjacent pieces: keep its physical midpoint.
         sources = skew_groups
         groups = [[members[0]] for members in skew_groups]
     else:
         # Each separately powered host receives the full signed trim at its own position.
+        groups = skew_groups
         sources = [[name] for members in groups for name in members]
     physical, scales = skew_quadrupole_response(line, tw_ref, sources, observation_names)
     switch = records.get('switches', {}).get('coupling')

@@ -132,7 +132,7 @@ def install_optics_knobs(line):
         line.ref[name].k1 += line.ref[switch] * line.ref[knob]
 
     line.metadata.setdefault('correction_knobs', {})['optics'] = dict(
-        knobs=knobs, quadrupoles=quadrupoles, units='m^-2')
+        knobs=knobs, field='k1', units='m^-2')
     return knobs
 
 

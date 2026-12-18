@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import xtrack as xt
 
+from lattice_preparation.knobs import strength_knob_record
 from optics_tuning.correction_optimizer import CorrectionOptimizer
 
 
@@ -17,8 +18,8 @@ def build_tune_corr_optimizer(line, reference, *, settings=None, **twiss_kwargs)
     """Build a correction optimizer with local targets, response and diagnostics."""
     if settings is None:
         settings = copy(DEFAULT_TUNE_CORR_SETTINGS)
-    circuits = line.metadata['correction_knobs']['tunes']
-    knobs = circuits['knobs']
+    circuits = strength_knob_record(line.metadata['correction_knobs']['tunes'])
+    knobs = circuits['knob_names']
     response = build_tune_response(
         reference, line=line, tune_knobs=knobs, **twiss_kwargs)
     targets = [
@@ -39,7 +40,7 @@ def build_tune_corr_optimizer(line, reference, *, settings=None, **twiss_kwargs)
         compute_metrics=compute_metrics, goal=goal,
         print_metrics=print_metrics,
         name='tunes',
-        nominal_knob_values=circuits['nominal_values'],
+        nominal_knob_values=circuits['matched_knob_values'],
         vary=vary, targets=targets)
     optimizer.rcond = 0.
     optimizer.set_response(response)
@@ -62,8 +63,8 @@ def install_tune_knobs(line, *, families=('kqf2', 'kqd1')):
         line[knob] = 0.
         line.ref[family] += line.ref[switch] * line.ref[knob]
     line.metadata.setdefault('correction_knobs', {})['tunes'] = dict(
-        knobs=knobs, nominal_values=dict.fromkeys(knobs, 0.),
-        family_knobs=list(families), units='m^-2')
+        strength_variables=list(families), knob_names=knobs, operation='additive',
+        knob_units='m^-2', matched_knob_values=dict.fromkeys(knobs, 0.))
     return knobs
 
 

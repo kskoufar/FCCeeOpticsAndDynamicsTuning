@@ -21,6 +21,8 @@ from math import factorial
 
 import numpy as np
 
+from lattice_preparation.errors import get_bpm_alignment
+
 
 SOURCE = ('https://indico.cern.ch/event/1704042/contributions/7166876/'
           'attachments/3307462/5918024/LCC_tuning02072026.pdf')
@@ -309,14 +311,3 @@ def install_errors(line, seed=12345):
             'No radiation/tapering, correction, or measurement noise applied.',
         ])
     return line.metadata['tuning_errors']
-
-
-def get_bpm_alignment(line):
-    """Evaluate current knobs for correct_trajectory(monitor_alignment=...).
-
-    Re-evaluate this mapping (and recreate the correction object) after changing
-    alignment knobs. Marker transforms do not model a BPM readout offset.
-    """
-    return {name: {attr: float(line[vname]) for attr, vname in variables.items()}
-            for name, variables in line.metadata['tuning_errors'][
-                'bpm_alignment_variables'].items()}

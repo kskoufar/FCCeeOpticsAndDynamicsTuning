@@ -31,6 +31,14 @@ LOCAL_MODEL = None  # None uses the ACC-model tag. A local checkout or saved JSO
 # Separate beam files: LOCAL_MODEL = {'p': 'positron.json', 'e': 'electron.json'}.
 OUTPUT_FILE = 'prepared_lattice.json.gz'  # .json also works. None skips saving.
 
+# Select the dictionaries to keep in the saved JSON. The working line and HTML keep all of them.
+SAVE_METADATA = {
+    'magnets_by_family': True,
+    'correction_knobs': True,
+    'tuning_errors': True,
+    'nominal_fields': True,
+}
+
 # Errors
 ERROR_SEED = 12345
 SURVEY_SEED = None  # Optional survey seed (0–49) or local .coo file
@@ -50,8 +58,8 @@ BEAM_BEAM = dict(
     binning_mode='unicharge',
     beamstrahlung_on=True,
 )
-# Try full bunch population first. A failed step is retried at half the increment.
-BEAM_BEAM_STRENGTHS = [1.0]
+# None selects 50% then 100% for two Z lines, 100% otherwise. Set a list to override.
+BEAM_BEAM_STRENGTHS = None
 BEAM_BEAM_STRENGTH_RESOLUTION = 0.025  # Stop refining a failed step within 2.5 percentage points.
 
 
@@ -119,7 +127,6 @@ magnet_bore_definitions = inputs.read_yaml('magnet_bores', magnet_bores_path, op
 
 sections = circuits.build_sections(line)
 magnets_by_family = circuits.group_magnets_by_family(line, catalogue, sections)
-line.metadata['magnets_by_family'] = magnets_by_family
 magnet_bore_mapping = circuits.build_magnet_bore_mapping(
     line, line_name, magnet_bore_definitions, mode=MODE, beam=beam)
 
@@ -130,7 +137,6 @@ if opposing_beam_line is not None:
         raise ValueError('The two lines must contain the same collision IPs')
     opposing_beam_magnets = circuits.group_magnets_by_family(
         opposing_beam_line, opposing_beam_catalogue, opposing_beam_sections)
-    opposing_beam_line.metadata['magnets_by_family'] = opposing_beam_magnets
     opposing_beam_bores = circuits.build_magnet_bore_mapping(
         opposing_beam_line, opposing_beam_line_name, magnet_bore_definitions,
         mode=MODE, beam=opposing_beam)
@@ -301,11 +307,15 @@ if BEAM_BEAM['collisions']:
 ########################################################################
 
 if BEAM_BEAM['collisions']:
+    ramp_strengths = BEAM_BEAM_STRENGTHS
+    if ramp_strengths is None:
+        ramp_strengths = [0.5, 1.0] if MODE == 'z' and opposing_beam_line is not None else [1.0]
+
     beta_history, ramp_result = beam_beam.ramp_lenses(
         line, matched_beam_parameters, BEAM_BEAM,
         opposing_beam_line=opposing_beam_line,
         opposing_beam_parameters=opposing_beam_parameters,
-        beam_beam_strengths=BEAM_BEAM_STRENGTHS,
+        beam_beam_strengths=ramp_strengths,
         strength_resolution=BEAM_BEAM_STRENGTH_RESOLUTION,
     )
 
@@ -315,6 +325,7 @@ if BEAM_BEAM['collisions']:
 else:
     machine_parameters = matched_beam_parameters
     opposing_beam_final_parameters = opposing_beam_parameters
+    ramp_strengths = None
     beta_history = None
     ramp_result = None
 
@@ -335,7 +346,7 @@ if BEAM == 'both':
 
 
 ########################################################################
-# %% 18. Save the prepared lattice and machine parameters
+# %% 18. Save the prepared lattice, machine parameters and metadata report
 ########################################################################
 
 if OUTPUT_FILE is not None:
@@ -345,8 +356,10 @@ if OUTPUT_FILE is not None:
             opposing_beam_line, opposing_beam_parameters, opposing_beam_final_parameters)
 
     records = lattice_io.build_run_parameters(outputs, MODEL, MODE, inputs, ramp_result)
-    saved_paths = lattice_io.save_prepared_lattices(OUTPUT_FILE, records)
+    saved_paths = lattice_io.save_prepared_lattices(OUTPUT_FILE, records, save_metadata=SAVE_METADATA)
     lattice_path, parameters_path = saved_paths[beam]
+    metadata_path = lattice_path.with_name(lattice_io.metadata_report_name(OUTPUT_FILE))
     for lattice_file, parameter_file in saved_paths.values():
         print('Saved lattice:', lattice_file)
         print('Saved machine parameters:', parameter_file)
+    print('Saved full metadata report:', metadata_path)

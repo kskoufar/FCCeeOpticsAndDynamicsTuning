@@ -8,6 +8,8 @@ import numpy as np
 import pytest
 import xtrack as xt
 
+from lattice_preparation.knobs import knob_magnet_groups
+
 
 @pytest.fixture
 def coupling_problem(monkeypatch, temp_context_default_func):
@@ -31,8 +33,9 @@ def test_coupling_trims_preserve_fields_and_act_independently(coupling_problem, 
     knobs = install(line)
     assert knobs == ['dk1sl_coupling_sf.0', 'dk1sl_coupling_sf.1', 'dk1sl_coupling_sd']
     assert 'tuning_errors' not in line.metadata
-    assert line.metadata['correction_knobs']['coupling']['magnet_groups'] == [
-        ['sf.0'], ['sf.1'], ['sd']]
+    record = line.metadata['correction_knobs']['coupling']
+    assert 'magnet_groups' not in record
+    assert knob_magnet_groups(line, record) == [['sf.0'], ['sf.1'], ['sd']]
     assert line.metadata['correction_knobs']['coupling']['units'] == 'm^-1'
     assert line['on_coupling_corr'] == 1.
     np.testing.assert_array_equal(line.get(knobs), [0., 0., 0.])

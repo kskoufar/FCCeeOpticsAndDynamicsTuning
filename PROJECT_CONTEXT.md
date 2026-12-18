@@ -20,7 +20,8 @@ Cell 14 recalculates the machine parameters from the matched 6D optics
 for all four lines. With collisions enabled, cells 15–17 install lenses, ramp both beams
 together and switch the lenses off for the final optics. Cell 18 optionally saves one or both beams.
 
-With collisions enabled, cell 16 tries full strength first and retains the strongest converged setting.
+With collisions enabled, cell 16 starts at 50% for two Z lines and tries 100% next.
+T and the single-line approximation start at 100%. The ramp retains the strongest converged setting.
 For two beams it uses Anderson mixing and verifies the result with an ordinary update.
 The saved lines reopen with their lenses off. Nonlinear tuning, injection and booster workflows are planned.
 
@@ -59,7 +60,7 @@ Use `tests/test_construct_lattice.py` for checks that run the numbered cells. Di
 error selection and installation belong in `tests/test_error_prescriptions.py`. Individual
 physics components, the catalogue and model downloads have their own test modules.
 Temporary test outputs are removed after each test. For a manual constructor check, use `OUTPUT_FILE = None`.
-When testing save/reload itself, write both outputs in a temporary directory and remove them after verification.
+When testing save/reload itself, write all outputs in a temporary directory and remove them after verification.
 
 After running cell 1 (**Imports**), type `errors.sample_errors?` in IPython or the VS Code Interactive
 Window for the signature and description. Use `knobs.install_coupling_knobs??` to see the source as well.
@@ -73,7 +74,7 @@ calibration calls are grouped together in a foldable block in cell 8.
 | Cell | What it does | What you can inspect |
 | --- | --- | --- |
 | 1 | Import Xsuite and the preparation modules. | `xt`, `lattice_io`, `circuits`, `knobs`, `errors`, `machine`, `beam_beam`, `lattice_tools` |
-| 2 | Select the lattice, operating mode, beam, knob modes and study settings. | `MODEL`, `MODE`, `BEAM`, `LOCAL_MODEL`, `ERROR_SEED`, `SURVEY_SEED`, `tune_type`, `chromaticity_type`, `SIDEBAND`, `BEAM_BEAM`, `OUTPUT_FILE` |
+| 2 | Select the lattice, operating mode, beam, knob modes and study settings. | `MODEL`, `MODE`, `BEAM`, `LOCAL_MODEL`, `ERROR_SEED`, `SURVEY_SEED`, `tune_type`, `chromaticity_type`, `SIDEBAND`, `BEAM_BEAM`, `OUTPUT_FILE`, `SAVE_METADATA` |
 | 3 | Load the selected beam and its strengths. Load both real lines for `BEAM = 'both'`, or the opposing beam when available for a collision study. | `model_path`, `strengths_path`, `line_name`, `line`, `line.env`, `line.particle_ref`, `opposing_beam_line`, `opposing_beam_line_name`, `inputs` |
 | 4 | Select the definition files for the model and mode. | `model_definitions_dir`, `circuits_path`, `opposing_beam_circuits_path`, `magnet_bores_path`, `knobs_path`, `errors_path` |
 | 5 | Download and read each beam’s circuit catalogue and read the shared magnet bore definitions if available. | `catalogue`, `opposing_beam_catalogue`, `magnet_bore_definitions` |
@@ -87,12 +88,14 @@ calibration calls are grouped together in a foldable block in cell 8.
 | 13 | Set each beam’s targets from cell 11, optionally adjust Qx for the sideband, then match the four values and compensate the energy loss again. | `targets`, `tw_matched`, `opposing_beam_targets`, `opposing_beam_tw_matched` |
 | 14 | Recalculate the machine parameters with the matched four-IP optics and the same operating point. | `matched_beam_parameters` |
 | 15 | With collisions enabled, install one zero-strength beam–beam lens at each IP in `BEAM_BEAM['ips']` from cell 2. | `beam_beam_elements` (list of installed names, empty with collisions off) |
-| 16 | Ramp toward full lens strength, updating the bunch sizes until the beta functions settle at all collision IPs. Refine the step if a trial fails. | `beta_history`, `ramp_result`, `machine_parameters`, `opposing_beam_final_parameters` |
+| 16 | Ramp toward full lens strength, updating the bunch sizes until the beta functions settle at all collision IPs. Refine the step if a trial fails. | `ramp_strengths`, `beta_history`, `ramp_result`, `machine_parameters`, `opposing_beam_final_parameters` |
 | 17 | Set the installed lens strengths to zero and calculate the final 6D optics, including radiation integrals. | `tw_final` |
-| 18 | Save each requested line as compressed Xsuite JSON with its own machine parameters and run settings as YAML. Set `OUTPUT_FILE = None` to skip saving. | `saved_paths` by beam, `records`, `lattice_path`, `parameters_path` |
+| 18 | Save each requested line as Xsuite JSON with its own parameters as YAML and one complete HTML report for the run. Set `OUTPUT_FILE = None` to skip saving. | `saved_paths` by beam, `records`, `lattice_path`, `parameters_path`, `metadata_path` |
 
-**Restarting from a prepared lattice.** For a complete saved error realization, cell 9 reuses
-the recorded recipe source and seed. A different source or seed adds another contribution.
+**Restarting from a prepared lattice.** Cell 9 checks every entry in
+`line.metadata['tuning_errors']['installations']`. It reuses a matching source and seed when
+`on_error_alignment`, `on_error_field` and `on_error_bpm` are present in `line.vars` and the
+support model agrees. A new source and seed combination adds another contribution.
 To replace a realization, start from the nominal line. For an intentional additional draw with
 the same recipe and seed, call the individual error installers.
 
@@ -253,8 +256,9 @@ record in `magnets_by_family[family]` has four keys.
 For individually powered magnets, check membership in `catalogue['individually_powered']`.
 For example, `ssxt.0.p` belongs to `catalogue['families']['SSXT']` and has `circuit=None`.
 
-A circuit spanning two catalogue regions produces two rows for that family. Cell 6 stores each beam's
-mapping in `line.metadata['magnets_by_family']`. Magnets absent from the catalogue use the JSON key
+A circuit spanning two catalogue regions produces two rows for that family. In cell 6,
+`circuits.group_magnets_by_family()` stores each beam's mapping in `line.metadata['magnets_by_family']`
+and returns the same dictionary for cells 9 and 10. Magnets absent from the catalogue use the JSON key
 `'uncatalogued'` and remain outside catalogue family patterns. An unidentified design multipole order
 gives `category=None`. Exact element selections allow studies of uncatalogued magnets.
 
@@ -1004,10 +1008,17 @@ In `002_correct.py`,
 `ERROR_STRENGTHS` specifies each selected error family's full value. At a ramp
 fraction of 0.5, each family contributes half its requested error at fixed magnet settings.
 
-The installers record these connections under `line.metadata['correction_knobs']`. For example,
-`['chromaticity']` records the role `family_strength`, its family variables and knob names.
-`['second_order_chrom']` records the role `independent_field`, the field `knl[3]`,
-and the magnets driven by each knob. Cell 8 registers or reuses the octupole trims first.
+The installers record these connections under `line.metadata['correction_knobs']`.
+For `tunes` and `chromaticity`, the two lists `strength_variables` and `knob_names` pair the
+original lattice variables with the correction knobs in installation order. For example, in
+the Z positron line the first tune pair is `kqf2.p` and `kqf2_tune_corr`. If a knob controls
+several strengths, `knob_names` lists it once and `knob_by_strength_variable` gives the
+explicit mapping. Expand either group in the HTML report to see the pairs as a table.
+`operation` is `additive` or `scale`. `knob_units` is `m^-2` for additive tune knobs, `m^-3`
+for additive chromaticity knobs and `1` for scales. These two groups omit the old `role` field.
+
+`['second_order_chrom']` records the field `knl[3]`, the octupole knobs and the variables
+used to select the quadrupoles. Cell 8 registers or reuses the octupole trims first.
 Cell 8 reads the YAML once and calls `knobs.install_correction_knobs()` for each loaded line.
 The reference particle's charge selects the positron or electron family variables and IP weights. Each ring or IP installer takes its
 own YAML section and warns if that section is missing. The tune and chromaticity installers
@@ -1402,8 +1413,13 @@ An existing file works offline. If it is missing, the function reads the block o
 from the tagged ACC-model `generate_parameter_table.py` using GitLab line ranges and saves just the
 requested mode in that YAML. For the top-quark lattice, `MODE='t'` selects the ACC-model point `tt`.
 The CERN class `MachineAndBeamParametersGenerator` lives in [machine_parameters.py](lattice_preparation/machine_parameters.py).
-Both the reference and the ramp call its `sigma_z()` with `beamstrahlung_model = 'nohg_nocw'`,
-which calculates the colliding bunch length without hourglass or crab-waist corrections.
+The reference and the ramp use the `nohg_nocw` collision integrals, which omit hourglass and
+crab-waist corrections. For `LCC_108.4.0`, both the [Z input](model_definitions/LCC_108.4.0/z/machine_parameters/fccee_z_machine_parameters_input.yaml)
+and the [T input](model_definitions/LCC_108.4.0/t/machine_parameters/fccee_t_machine_parameters_input.yaml)
+set `bs_lengthening` to 1.0 so cells 12, 14 and 16 use the calculated bunch length directly.
+When creating a missing input for these two operating points, `prepare_beam_inputs()` replaces
+the upstream factor (1.20 at Z, 1.18 at T) with 1.0. Existing YAML files and explicitly
+supplied inputs take precedence.
 
 **Check the generator for updates.** The constructor uses the local class offline. To compare
 that class with CERN's current `master`, run this from the project root. An empty diff means the
@@ -1458,26 +1474,26 @@ tune with the actual RF settings, use `machine_parameters['qs']` from the 6D lat
 `qs_generator` is the analytic parameter-table estimate.
 The returned `luminosity` is the shared generator's estimate using the four-IP average optics.
 
-**Cell 12 on LCC_108.4.0.** With errors off and trims neutral, all 45 entries returned for each
-prepared beam matched its original ACC-model line. The table gives geometric emittances and
-colliding-beam rms values before tune matching or lens installation.
+**Cell 12 on LCC_108.4.0.** The table gives geometric emittances and colliding-beam rms values
+with errors off and trims neutral, before tune matching or lens installation.
 
 | Line | εx [nm] | εy [pm] | Bunch length [mm] | Relative energy spread [%] |
 |---|---:|---:|---:|---:|
-| Z positron | 1.16249 | 1.84918 | 17.17326 | 0.182444 |
-| Z electron | 1.16243 | 1.84915 | 17.17333 | 0.182449 |
-| T positron | 2.25457 | 2.25457 | 4.21227 | 0.231317 |
-| T electron | 2.25483 | 2.25483 | 4.21212 | 0.231315 |
+| Z positron | 1.16249 | 2.66098 | 14.31106 | 0.152037 |
+| Z electron | 1.16243 | 2.66093 | 14.31112 | 0.152041 |
+| T positron | 2.25458 | 2.25458 | 3.56972 | 0.196031 |
+| T electron | 2.25483 | 2.25483 | 3.56960 | 0.196030 |
 
-A separate numerical solve of the same `nohg_nocw` equilibrium reproduced all four bunch lengths
-with the tagged length factor applied once (1.20 at Z and 1.18 at T).
+A separate numerical solve of the `nohg_nocw` equilibrium reproduced all four bunch lengths directly.
+In the earlier check using the original tagged factors, all 45 cell 12 outputs for each
+prepared beam matched the results from the corresponding native line.
 
 The horizontal and vertical β* inputs are the arithmetic means at IPA, IPD, IPG and IPJ. The
 horizontal geometric emittance comes from radiation equilibrium. A cavity specified by harmonic
 uses its effective lattice frequency. The generator takes the mean lattice
 βᵧ* directly, sets the bunch population for 45 MW of synchrotron
 radiation per beam, then applies the vertical tune-shift limit. The `nohg_nocw` equilibrium
-uses the physical bunch population. The tag's `bs_lengthening` (1.2 at Z) sets
+uses the physical bunch population. The operating point's `bs_lengthening` sets
 `bunch_length_factor`, which multiplies the solved length once. The generator's separate
 `beamstrahlung_factor` multiplies population inside the integrals and stays at 1. In the
 saved project dictionary, the existing key `beamstrahlung_factor` holds the **length multiplier**.
@@ -1601,7 +1617,22 @@ at this smaller step. All four lines stayed within the optics-correction
 tolerance of 1 on Q″/2 at each of the three momentum steps checked (2 × 10⁻⁴,
 10⁻⁴ and 5 × 10⁻⁵). The fit imposed no hardware bounds.
 
-**Cell 14 on LCC_108.4.0 with the earlier 4D targets.** With `SIDEBAND = 0.2`, the matched 6D optics give
+**Cell 14 with the 6D targets.** With `SIDEBAND = 0.2` and `bs_lengthening = 1.0`,
+the matched beams have the following parameters before lens installation.
+
+| Line | εx [nm] | εy [pm] | Bunch length [mm] | Relative energy spread [%] | Vertical tune shift |
+|---|---:|---:|---:|---:|---:|
+| Z positron | 1.16330 | 2.66163 | 14.31013 | 0.151990 | 0.08670 |
+| Z electron | 1.16330 | 2.66163 | 14.31012 | 0.151990 | 0.08670 |
+| T positron | 2.25556 | 2.25556 | 3.56984 | 0.196019 | 0.10405 |
+| T electron | 2.25582 | 2.25582 | 3.56972 | 0.196017 | 0.10404 |
+
+The shorter bunch raises the vertical tune shift at fixed emittance. At Z the generator
+increases εy from 1.84964 to 2.66163 pm to maintain the limit of 0.08670. At T the shift
+stays below the limit of 0.12, so εy remains at 0.001 × εx.
+
+**Earlier cell 14 check on LCC_108.4.0 with 4D targets and factors of 1.20 at Z and 1.18 at T.**
+With `SIDEBAND = 0.2`, the matched 6D optics give
 the following geometric emittances and colliding-beam rms parameters before lens installation.
 The last column gives the matched bunch length minus its cell 12 value for the same beam.
 
@@ -1653,9 +1684,12 @@ and the opposing bunch's population, lengths and IP sizes. The generator's `cros
 magnitude of `half_xing_angle`.
 The longitudinal formulas in cells 12, 14 and 16 assume horizontal crossing for a nonzero angle.
 They report an error if `xing_plane` requests a vertical or tilted crossing.
-Cell 2 sets `BEAM_BEAM_STRENGTHS = [1.0]` for both Z and T. This tries the full
-bunch population first. A failed trial triggers smaller steps. An increasing list of
-fractions requests an explicit ramp.
+Cell 2 leaves `BEAM_BEAM_STRENGTHS = None` by default. Cell 16 selects `ramp_strengths`
+from the current mode and the lines in memory. With both Z lines loaded it requests
+`[0.5, 1.0]`, even when saving just one beam. T and the single-line approximation use
+`[1.0]`. Set `BEAM_BEAM_STRENGTHS` to an increasing list of fractions to override this
+choice. For example, `[1.0]` requests full strength first at Z. Failed trials still
+trigger smaller steps.
 At fraction `s`, each beam sees the opposing bunch population `s × N` in two calculations.
 Xfields applies `scale_strength = s` to the kick and keeps the nominal slice populations.
 The longitudinal solver uses `s × N` in the beamstrahlung integrals. The Twiss beta functions
@@ -1753,19 +1787,27 @@ A fresh 6D Twiss reproduced the retained beta functions at each IP. Each IP entr
 
 | Mode | Beam | Strength | Bunch length [mm] | IPA βx / βy | IPD βx / βy | IPG βx / βy | IPJ βx / βy |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Z | Positron | 100% | 16.9687 | 0.0864 / 0.521 | 0.0864 / 0.520 | 0.0864 / 0.520 | 0.0864 / 0.521 |
-| Z | Electron | 100% | 17.5732 | 0.0863 / 0.525 | 0.0863 / 0.527 | 0.0863 / 0.526 | 0.0863 / 0.525 |
-| T | Positron | 100% | 4.5481 | 0.5208 / 1.316 | 0.5477 / 1.297 | 0.5655 / 1.311 | 0.5041 / 1.328 |
-| T | Electron | 100% | 4.5502 | 0.5476 / 1.299 | 0.5207 / 1.317 | 0.5040 / 1.328 | 0.5655 / 1.312 |
+| Z | Positron | 100% | 14.1916 | 0.0850 / 0.520 | 0.0850 / 0.519 | 0.0850 / 0.519 | 0.0850 / 0.519 |
+| Z | Electron | 100% | 14.6879 | 0.0848 / 0.524 | 0.0848 / 0.525 | 0.0848 / 0.525 | 0.0848 / 0.524 |
+| T | Positron | 100% | 3.9068 | 0.4775 / 1.277 | 0.5070 / 1.255 | 0.5241 / 1.270 | 0.4617 / 1.289 |
+| T | Electron | 100% | 3.9085 | 0.5069 / 1.256 | 0.4773 / 1.277 | 0.4616 / 1.289 | 0.5241 / 1.271 |
 
-With the 22.5 nm step, Z reached its first quiet window after 19 updates and T after 8.
-Both passed 20 further updates and the unmixed check. Cell 16 used 84 forward Twiss
-calculations at Z and 62 at T. Repeating the Z equilibrium at 11.25 nm changed βy by
+Both modes used the 22.5 nm step and `bs_lengthening = 1.0`. At Z the ramp converged
+at 50% after 9 updates and at 100% after 14 updates. T reached 100% on the first
+attempt after 8 updates. Both passed 20 further updates and the unmixed check.
+Cell 16 used 94 forward Twiss calculations at Z and 62 at T.
+
+The previous Z default tried 100% immediately. The seventh Twiss call failed on the
+positron line (`Invalid n2`) and the ramp retried at 50%. Starting at 50% on the same
+cell 15 lines avoided those seven calls. The full 32-row `beta_history` and both final
+bunch lengths matched exactly. Cell 16 took 103.9 s compared with 111.1 s in this check.
+
+**Earlier step-size check with a Z factor of 1.20.** Repeating the Z equilibrium at 11.25 nm changed βy by
 at most 0.047% across both beams and all four IPs. The same comparison between
 45 and 11.25 nm gave 0.232%.
 
-**500-turn tracking at full strength.** After cell 16 and before switching off the
-lenses, track from the first cavity with the converged opposing bunches held fixed.
+**Earlier 500-turn tracking at full strength with factors of 1.20 at Z and 1.18 at T.** Tracking started at the
+first cavity after cell 16, with the converged opposing bunches held fixed and the lenses on.
 The check used mean synchrotron radiation without quantum excitation or beamstrahlung
 photon emission. Each beam had 12 vertical launch amplitudes from 0.005 to 3 σy at
 0° and 90° in normalized phase space. A finer Z scan added 12 amplitudes per beam
@@ -1964,6 +2006,35 @@ The `development` branch includes the prepared [Z](prepared_lattices/LCC_108.4.0
 The reload example below works directly after cloning this branch. A default two-beam run
 overwrites the local reference files for the selected mode.
 
+Open the [Z metadata report](prepared_lattices/LCC_108.4.0/z/FCCee_lattice_metadata.html)
+or the [T metadata report](prepared_lattices/LCC_108.4.0/t/FCCee_lattice_metadata.html)
+in a recent browser and select the positron or electron beam. Cell 18 fills
+[`metadata_report_template.html`](lattice_preparation/metadata_report_template.html) with the
+selected beams' data and writes one self-contained `FCCee_lattice_metadata.html` per energy.
+Search by name, key or value. Open a
+record for its full contents and Python lookup. Each dictionary is marked **JSON + HTML** or
+**HTML only**. **Download full metadata** exports the selected beam's complete dictionary as JSON.
+Under `correction_knobs`, expand `orbit`, `optics`, `coupling` or `second_order_chrom` for
+the magnet counts and searchable lists. Cell 18 builds those tables from the line even when
+the saved JSON omits `correction_knobs`. The tables are separate from the metadata download.
+The report includes SHA-256 checksums of the corresponding lattice and parameter files.
+
+In cell 2, `SAVE_METADATA` defaults to `True` for all four dictionaries. Set an entry to `False`
+to omit that dictionary from the saved line. For example, after construction you can set
+`SAVE_METADATA['nominal_fields'] = False` and rerun cell 18. The working lines, HTML report,
+installed expressions and YAML parameters keep their full information. Extra user metadata
+stays in the JSON. Skipping a construction cell can leave its dictionary absent from both outputs.
+
+| Dictionary | When to keep it on a reloaded line |
+|---|---|
+| `magnets_by_family` | Look up magnets by family, circuit, region or category in Python. |
+| `correction_knobs` | Reuse the installed commands, their ordering and fitted reference values in the correction routines. |
+| `tuning_errors` | Inspect or reuse installed errors, reproduce error summaries and read BPM offsets. Orbit correction assumes zero offsets when this mapping is missing. |
+| `nominal_fields` | Recover clean integrated strengths after the live strengths change and reuse the original field references. |
+
+Keep all four enabled when saving a line for further preparation. The existing Python routines
+read `line.metadata` directly. They do not read the HTML automatically.
+
 Cell 3 starts a fresh `lattice_io.LatticeInputs` record for the loaded model and strengths.
 Cell 4 sets the default paths. Cells 5, 8 and 9 record the YAML files as they read them.
 For example, set `knobs_path` before running cell 8 to use a custom recipe. Rerunning cell 4
@@ -1977,9 +2048,10 @@ requested by `BEAM`, even when the ramp used both lines.
 
 Cell 18 writes `prepared_lattice.json.gz` and `prepared_machine_parameters.yaml` under `prepared_lattices/<MODEL>/<MODE>/`.
 To keep a separate study in the same folder, set `OUTPUT_FILE = 'study.json.gz'` in cell 2.
-Its parameters will be saved in `prepared_machine_parameters_study.yaml`.
+Its parameters and report will be saved in `prepared_machine_parameters_study.yaml` and
+`FCCee_lattice_metadata_study.html`.
 With `BEAM = 'both'`, the default outputs are `prepared_lattice_p.json.gz`, `prepared_lattice_e.json.gz`,
-`prepared_machine_parameters_p.yaml` and `prepared_machine_parameters_e.yaml`.
+`prepared_machine_parameters_p.yaml`, `prepared_machine_parameters_e.yaml` and the shared HTML report.
 A custom filename uses the same beam suffixes. After the ramp, each YAML contains that beam's
 matched parameters and its own bunch sizes at the same retained collision strength.
 Use a `.json` filename for uncompressed output or set `OUTPUT_FILE = None` to skip saving.
@@ -1993,7 +2065,8 @@ input paths, the first installed error seed (if available), the RF cavities, fre
 and the beam quantities under `beam_parameters`. New files identify the calculation with
 `beamstrahlung_model: nohg_nocw`. After a ramp, `beam_parameters` holds the final bunch sizes and
 `matched_beam_parameters` holds the four-IP result from before the ramp, including its luminosity. With collisions off,
-`beam_parameters` holds the matched result. The JSON metadata holds the history of additional error installations.
+`beam_parameters` holds the matched result. The YAML value `error_seed` comes from the first
+installation, even when more errors have been added or `tuning_errors` is omitted from the saved JSON.
 In the YAML, `beam_beam.ramp_strength` records the strength actually reached in cell 16 and used
 for the final bunch sizes. In the standard workflow, cell 17 then sets each lens to zero.
 Cell 18 reads the lens strengths once when saving the JSON and writes those same values to
@@ -2011,6 +2084,8 @@ from lattice_preparation import errors
 folder = Path('prepared_lattices/LCC_108.4.0/z')
 line = xt.load(folder / 'prepared_lattice_p.json.gz')
 magnets_by_family = line.metadata['magnets_by_family']
+installations = line.metadata['tuning_errors']['installations']
+first_seed = installations[0]['seed']
 field_errors = errors.get_field_error_summary(line)
 misalignments = errors.get_misalignment_error_summary(line)
 with (folder / 'prepared_machine_parameters_p.yaml').open() as source:
@@ -2018,14 +2093,167 @@ with (folder / 'prepared_machine_parameters_p.yaml').open() as source:
 machine_parameters = run_parameters['beam_parameters']
 ```
 
-Each magnet's sampled field and alignment contributions are stored once under
-`line.metadata['tuning_errors']['magnets']`. Cell 9 assigns the result of `install_static_errors`
-to `sampled_errors` (`None` on reuse). When calling `install_magnet_field_errors` directly,
-request the report afterwards with `errors.get_field_error_summary(line)`.
-The field report gives the integrated strengths at installation, including the reference used then.
-The alignment report gives each contribution separately, including the sextupole residual relative
-to its quadrupole. Neither report changes the line or draws new errors. `nominal_fields` preserves
-the clean main field for later additions and `correction_knobs` describes the installed corrections.
+Cell 9 assigns the result of `install_static_errors` to `sampled_errors` (`None` on reuse).
+Sampling notes and arc indices stay in those samples. In `line.metadata['tuning_errors']`, each
+entry in `installations` records the `source`, `seed`, default `reference_radius_m` and
+`gaussian_cut` for one set of sampled errors. The first entry is `installations[0]`.
+The installers share one entry when they use the same samples. Each new sampling adds its own
+entry in order. Older lines with the first recipe at the top level are supported on reuse and
+export. The HTML report and JSON download show the same history under `tuning_errors`.
+
+`magnets` is keyed by the physical magnet name. A magnet records its girder only when it has one.
+The line and HTML report include `tuning_errors['girders']` only when independent girder
+errors have been installed. Read it with `tuning_errors.get('girders', {})` to handle either case.
+The current Z and T recipes use the quadrupole as the sextupole's alignment reference.
+Their `sampled_errors['girders']` is empty, so the prepared lines omit that section.
+
+The HTML report and its JSON download list the available switches under `tuning_errors['knobs']`.
+The prepared line stores the switches and their values in `line.vars`. Read a switch with
+`line['on_error_field']` or list them with `errors.error_knob_names(line)`. This function
+finds names beginning with `on_error_` and custom switches named in `field_settings`.
+Cell 18 builds the list before applying `SAVE_METADATA`. If you omit `tuning_errors`, custom
+switches still work by name after reload, but the field settings identifying them are absent.
+
+The HTML report and its JSON download include `tuning_errors['counts']`, calculated from the
+magnet categories at export. Each magnet counts once, even after several error installations.
+The prepared line omits this summary. To calculate it from a reloaded line in Python, use
+
+```python
+from collections import Counter
+
+magnets = line.metadata['tuning_errors']['magnets']
+counts = Counter(m['category'] for m in magnets.values())
+```
+
+Cell 9 also provides `sampled_errors['selection_counts']` after a new draw. These counts are
+per prescription, so a magnet selected by two prescriptions contributes to both.
+
+When one rule supplies all the magnet's random offsets, `magnet['alignment']` stores its
+`prescription_index` once. This is the zero-based position in `MAGNET_MISALIGNMENT_ERRORS`.
+`magnet['alignment']['random']` holds the draws by axis in metres or radians.
+Cell 18 also groups older per-axis records when they contain only this same index and the draws.
+
+Different rules, multiple draws, nonzero systematic offsets and custom names keep the detailed
+per-axis form. Each contribution has its own `definition` (the same zero-based index).
+An omitted `systematic` means zero. An omitted `name` means the contribution's category,
+which defaults to the magnet's category. An explicit `None` is preserved.
+For arc sextupoles, `relative_to` names the quadrupole and the stored values are residuals.
+The Python summary, HTML report and downloaded JSON show each axis with its defaults.
+For either storage format, read the full alignment in Python with
+
+```python
+magnet = line.metadata['tuning_errors']['magnets'][name]
+alignment = errors.expanded_alignment(magnet)
+dx = alignment['shift_x']['random']
+```
+
+Each relative field contribution keeps its `random` draw and a `setting` number. Use this number
+to look up the shared record in `line.metadata['tuning_errors']['field_settings']`. The record
+gives the `harmonic`, `reference_radius_m` in metres, units, systematic coefficient, reference
+convention and any aperture signs. Its `prescription_index` points to the entry in the input YAML
+`FIELD_ERRORS` list and `prescription_name` gives the optional label. Both lists start at zero.
+Direct inputs can have no YAML index.
+
+For example, in the Z positron report open `tuning_errors`, search for `qd1a.27.p` and open the
+magnet. Select setting `41` beside `b2` to see the full record. It refers to `FIELD_ERRORS[1]`,
+named `arc_quadrupole_qd`. You can also search for `field_settings[41]` or `FIELD_ERRORS[1]`.
+The table rounds the draw to six significant digits. The JSON keeps the full value.
+
+The magnet stores the integrated main strength used for
+the first relative error as `field_reference_strength`. A contribution with a different
+reference keeps its own `reference_strength`. This works even when `nominal_fields` is omitted.
+The Python summary, HTML report and downloaded JSON reconstruct the integrated errors from
+these installation values. To expand one magnet, use `errors.expanded_field_errors(tuning_errors, magnet)`
+with `tuning_errors = line.metadata['tuning_errors']`. Absolute and external-field contributions
+keep their integrated values because the original length or beam rigidity can change.
+This also applies if a later contribution uses a different main field order. Skipped terms
+retain their status.
+
+In `line.metadata['tuning_errors']['bpm_samples']`, each BPM normally has one prescription.
+This is the YAML rule that selects the monitors and sets their readout errors.
+`prescription_index` is its zero-based position in `BPM_READOUT_ERRORS` and `prescription_name`
+is its optional label. The monitor's `random` dictionary holds the sampled residuals by axis.
+Shifts are in metres and roll is in radians. The `systematic` dictionary contains only nonzero
+offsets. If the dictionary or an axis is missing, its systematic offset is zero.
+
+For example, in the Z positron report search `bpm_qd8m.7.p` under `bpm_samples`. It uses
+`BPM_READOUT_ERRORS[1]` (`straight_and_ir_bpms`). Search for `BPM_READOUT_ERRORS[1]` to find
+all monitors using that rule. The JSON download uses the same grouped records as the line.
+
+Different rules across axes, overlapping contributions and additional seeds keep the detailed
+per-axis records. Use `errors.expanded_bpm_sample(sample)` for a consistent per-axis view of
+either form, including the zero offsets. For the live offsets including parent motion and
+switch settings, use `errors.get_bpm_alignment(line)`.
+
+`errors.get_bpm_alignment_variables(line)` returns the variable names used by orbit correction.
+For each sampled axis, the name is `err_<bpm_name>_<axis>`. Only BPMs whose connections cannot
+be reconstructed from `bpm_samples` keep an explicit entry in `tuning_errors['bpm_alignment_variables']`.
+Each such entry gives all axes for that monitor. This covers custom names and survey offsets
+on unsampled axes. The HTML report and its JSON download include the complete mapping.
+For example, on the Z positron line, read the horizontal offset in metres with
+
+```python
+variables = errors.get_bpm_alignment_variables(line)
+shift_x = line[variables['bpm_qd8m.7.p']['shift_x']]
+```
+
+Each installation in `tuning_errors['sextupole_trim_errors']` stores its `calibration`,
+`reference_rigidity_T_m` and `variable_prefix` once. Each sextupole in `elements` keeps
+`element_name`, `calibration_family`, `category` and `knob`. Cell 10 uses the prefix and magnet
+name to recover the variables for the coil current, host excitation and calibrated harmonics.
+It verifies the connections before reusing them. The cell's `sextupole_trim_summary`, HTML
+report and JSON download include the full variable names. To read the first coil after reload,
+use
+
+```python
+model = line.metadata['tuning_errors']['sextupole_trim_errors'][0]
+coil = errors.expanded_trim_model(model)['elements'][0]
+current_A = line[coil['current_A']]
+```
+
+Older installations with explicit names still work. When saving them again, cell 18 shortens
+the records only if it can recover the original entries exactly.
+
+Use `errors.get_field_error_summary(line)` after installation or reload. It reads both shared
+settings and older inline records and gives the strengths at installation even if live strengths
+have changed. The summary keeps the existing column names `definition`, `name`, `error_type`
+and `reference_radius` for compatibility with Python scripts.
+`errors.get_misalignment_error_summary(line)` gives each contribution separately,
+including the sextupole residual relative to its quadrupole. Neither report changes the line or
+draws new errors.
+
+`line.metadata['nominal_fields'][name]['initial_strength']` stores the clean integrated main
+strength before field errors. On a bend, quadrupole, sextupole or octupole this is the only
+value stored in that record. Use `circuits_and_families.main_field(line, name)` to read the
+order, skew flag, live strength and initial strength together. Matching can change the live
+strength. Generic `Multipole` elements also keep the design order, skew flag, component variables,
+initial component values and installation flag because errors share their `knl` and `ksl` arrays.
+
+For orbit, optics, coupling and second-order chromaticity, the records keep the knob order,
+target field and any signed weights. The installers, trim-coil model and correction routines
+recover the connected magnets from Xsuite when needed. The same lookup works after reload.
+
+```python
+from lattice_preparation import knobs
+
+record = line.metadata['correction_knobs']['coupling']
+groups = knobs.knob_magnet_groups(line, record)
+magnets_by_knob = dict(zip(record['knobs'], groups, strict=True))
+```
+
+Each group follows lattice order and counts a sliced magnet once at its parent. The helper
+also reads older saved lists, including the pieces of a split skew coil. IP calibration
+associations stay in the line. When the constructor inserts additional correctors,
+`added_correctors` identifies which ones it created.
+
+Cell 13 records
+`matched_knob_values` and, for groups with a switch, `matched_switch_value` for tunes and
+chromaticity on each line. Before matching, the knob values default to zero for additive
+knobs and one for scales. `prepare_reference()` restores the recorded values and clears
+local trims before computing the 4D reference. The preparation and correction routines
+also read the previous key names on older lines. When reading an older record directly,
+use `knobs.strength_knob_record(line.metadata['correction_knobs']['tunes'])` to see the
+current names without changing the line.
 
 ## Correction and performance studies
 
@@ -2051,6 +2279,21 @@ the clean main field for later additions and `correction_knobs` describes the in
   An actual two-line beam–beam configuration needs separate review.
 
 ## Verification and limitations
+
+For the prepared `LCC_108.4.0` lines, `002_correct.py` uses the 4D reference below.
+These values come from `prepare_reference()` with radiation, collisions and errors off,
+the fitted family knobs restored and `delta_chrom=2e-4`. Cell 13 uses tapered 6D optics.
+
+| Line | Qx | Qy | dQx/dδ | dQy/dδ |
+| --- | ---: | ---: | ---: | ---: |
+| `z_p` | 170.133338 | 138.199968 | 4.063873 | 5.103131 |
+| `z_e` | 170.133335 | 138.199968 | 4.062265 | 5.091213 |
+| `t_p` | 338.170582 | 147.240011 | 2.575338 | 6.926244 |
+| `t_e` | 338.170572 | 147.240014 | 2.562050 | 6.935156 |
+
+On all four lines, resetting perturbed commands with `prepare_reference()` reproduced the
+reference orbit, dispersion, beta functions, tunes and chromaticities. All seven correction
+response matrices built successfully. These checks cover the clean starting point of the ramp.
 
 - Cell 18 saved all four native `LCC_108.4.0` lines (`z_p`, `z_e`, `t_p`, `t_e`) after
   both modes reached 100% beam–beam strength with the 22.5 nm Twiss step.
@@ -2096,7 +2339,7 @@ copy of the CERN beam–beam generator. [FCC-ee ACC-model repository](https://gi
    The eight coupling trims control both RDTs. Confirm the available skew
    windings, independent powering and integrated strength limits at the selected quadrupoles before
    using the knobs on hardware.
-4. Compare the common `nohg_nocw` equilibrium and the mode-dependent length factors with
+4. Compare the unscaled `nohg_nocw` equilibrium at Z and T with
    tracking. A future hourglass treatment should be validated for each operating mode.
    [Collision integrals](https://arxiv.org/html/2404.09012v1#A2.SS1)
 5. Decide the acceptable IP coupling error and exterior residual for simultaneous commands.

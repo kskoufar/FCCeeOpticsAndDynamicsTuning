@@ -1103,7 +1103,7 @@ def test_orbit_installation_needs_no_bpms_or_error_records(
     assert line['q'].k1 == .2 and line.get_length() == 1.
     if not existing_correctors and not at_all_quads:
         assert list(line.element_names) == components
-        assert line.metadata['correction_knobs']['added_correctors'] == []
+        assert 'added_correctors' not in line.metadata['correction_knobs']
         assert line.steering_correctors_x == line.steering_correctors_y == []
         return
 
@@ -1112,7 +1112,7 @@ def test_orbit_installation_needs_no_bpms_or_error_records(
     assert line['vcor_q'].ksl[0] == pytest.approx(base_y)
     if existing_correctors:
         assert list(line.element_names) == components
-        assert line.metadata['correction_knobs']['added_correctors'] == []
+        assert 'added_correctors' not in line.metadata['correction_knobs']
         line['base_x'], line['base_y'] = 5e-6, -6e-6
         base_x, base_y = 5e-6, -6e-6
     else:
@@ -1139,7 +1139,8 @@ def test_orbit_installation_needs_no_bpms_or_error_records(
 
 
 @pytest.mark.parametrize('plane', ['x', 'y'])
-def test_orbit_targets_use_monitor_names_and_live_offsets(correction, monkeypatch, plane):
+@pytest.mark.parametrize('explicit', [False, True])
+def test_orbit_targets_use_monitor_names_and_live_offsets(correction, monkeypatch, plane, explicit):
     module = importlib.import_module('optics_tuning.corr_orbit')
     line = correction.line
     line['orbit2'] = 0.
@@ -1149,9 +1150,17 @@ def test_orbit_targets_use_monitor_names_and_live_offsets(correction, monkeypatc
               'knobs': ['orbit', 'orbit2']},
         'y': {'correctors': ['c2', 'c1'],
               'knobs': ['orbit', 'orbit2']}}}
-    line.metadata['tuning_errors']['bpm_alignment_variables'] = {
-        'bpm1': {'shift_x': 'bpm_offset', 'shift_y': 'bpm_offset'},
-        'bpm2': {'shift_x': 'offset2', 'shift_y': 'offset2'}}
+    if explicit:
+        line.metadata['tuning_errors']['bpm_alignment_variables'] = {
+            'bpm1': {'shift_x': 'bpm_offset', 'shift_y': 'bpm_offset'},
+            'bpm2': {'shift_x': 'offset2', 'shift_y': 'offset2'}}
+    else:
+        line.metadata['tuning_errors']['bpm_samples'] = {
+            'bpm1': dict(prescription_index=0, random=dict(shift_x=0., shift_y=0.)),
+            'bpm2': dict(shift_x=dict(random=0.), shift_y=dict(random=0.))}
+        for axis in ('shift_x', 'shift_y'):
+            line['err_bpm1_' + axis] = line.ref['bpm_offset']
+            line['err_bpm2_' + axis] = line.ref['offset2']
     reference = xd.Table(dict(name=np.array(['bpm1', 'unused', 'bpm2']),
         x=np.array([1e-6, 1., 3e-6]), y=np.array([4e-6, 2., 6e-6])),
         col_names=['name', 'x', 'y'])
@@ -1266,10 +1275,13 @@ def test_shared_reference_uses_nominal_correction_settings(correction, monkeypat
     assert reference.dqx == 2. and reference.ddqy == -150.
 
 
-def test_old_prepared_error_gate_requires_a_fresh_input(correction):
+@pytest.mark.parametrize('legacy_list', [False, True])
+def test_old_prepared_error_gate_requires_a_fresh_input(correction, legacy_list):
     line = correction.line
-    line.metadata['tuning_errors']['knobs'] = ['on_errors', 'on_error_field']
-    line['on_errors'] = 0.
+    if legacy_list:
+        line.metadata['tuning_errors']['knobs'] = ['on_errors', 'on_error_field']
+    else:
+        line['on_errors'] = 0.
     with pytest.raises(ValueError, match='Regenerate its errors'):
         type(correction)(line, reference_twiss=None)
     assert line['on_error_field'] == .1

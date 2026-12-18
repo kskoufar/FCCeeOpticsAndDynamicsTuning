@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import numpy as np
 import xtrack as xt
 
+from lattice_preparation.errors import get_bpm_alignment_variables
+from lattice_preparation.knobs import knob_magnet_groups
 from optics_tuning.correction_optimizer import CorrectionOptimizer
 from optics_tuning.response_builders import combine_corrector_responses, orbit_response
 
@@ -23,8 +25,7 @@ def build_orbit_corr_optimizer(line, reference, *, plane, observation_names,
     if settings is None:
         settings = copy(DEFAULT_ORBIT_CORR_SETTINGS)
     circuits = line.metadata['correction_knobs']['orbit']
-    error_metadata = line.metadata.get('tuning_errors', {})
-    alignment = error_metadata.get('bpm_alignment_variables', {})
+    alignment = get_bpm_alignment_variables(line)
     monitors = list(observation_names)
     targets = []
     for name in monitors:
@@ -53,7 +54,7 @@ def build_orbit_corr_optimizer(line, reference, *, plane, observation_names,
     optimizer.alignment_variables = alignment
     optimizer.rcond = settings.rcond
     record = circuits[plane]
-    groups = record.get('element_groups') or [[name] for name in record['correctors']]
+    groups = knob_magnet_groups(line, record)
     sources = [name for members in groups for name in members]
     physical = orbit_response(reference, monitors, sources, plane)
     switch = line.metadata['correction_knobs'].get('switches', {}).get('orbit')
