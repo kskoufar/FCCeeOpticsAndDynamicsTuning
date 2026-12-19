@@ -7,11 +7,11 @@ import numpy as np
 import xtrack as xt
 
 from lattice_preparation.knobs import knob_magnet_groups
-from optics_tuning.correction_optimizer import CorrectionOptimizer
+from optics_tuning.correction_optimizer import correction_optimizer
 from optics_tuning.response_builders import combine_corrector_responses, skew_quadrupole_response
 
 
-DEFAULT_COUPLING_CORR_SETTINGS = SimpleNamespace(
+default_coupling_corr_settings = SimpleNamespace(
     rcond=1e-6,
     coupling_ip_weight=20.,
     coupling_rms_tol=0.003,
@@ -33,7 +33,7 @@ def build_coupling_corr_optimizer(line, reference, *, observation_names, ip_name
                                  settings=None, log=print, **twiss_kwargs):
     """Build a correction optimizer with local targets, response and diagnostics."""
     if settings is None:
-        settings = copy(DEFAULT_COUPLING_CORR_SETTINGS)
+        settings = copy(default_coupling_corr_settings)
     circuits = line.metadata['correction_knobs']['coupling']
     knobs = circuits['knobs']
     response, scales = prepare_coupling_response(
@@ -74,7 +74,7 @@ def build_coupling_corr_optimizer(line, reference, *, observation_names, ip_name
     vary = []
     for knob, scale in zip(knobs, scales):
         vary.append(xt.Vary(knob, step=1e-7, weight=scale))
-    optimizer = CorrectionOptimizer(
+    optimizer = correction_optimizer(
         line=line, reference_twiss=reference, settings=settings,
         method='4d', delta0=0., chrom=False, radiation_integrals=False,
         allow_twiss_failure=False,

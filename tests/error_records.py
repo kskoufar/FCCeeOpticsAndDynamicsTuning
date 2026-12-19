@@ -3,9 +3,9 @@
 from collections import Counter
 from copy import deepcopy
 
-from circuits_and_families import build_sections, group_magnets_by_family
-from errors import expanded_alignment, expanded_field_errors
-from lattice_io import read_yaml
+from lattice_preparation.circuits_and_families import build_sections, group_magnets_by_family
+from lattice_preparation.errors import expanded_alignment, expanded_field_errors
+from shared.paths import read_yaml
 
 
 def mapping_for(line, model_input, **catalogue_changes):
@@ -22,7 +22,7 @@ def named_entry(entries, name):
     return next(entry for entry in entries if entry.get('name') == name)
 
 
-ORIGINAL_CATEGORIES = {
+original_categories = {
     'arc_quadrupole': 'arc_quad', 'arc_sextupole': 'arc_sext',
     'arc_octupole': 'arc_other', 'arc_decapole': 'arc_other',
     'ip_to_fd_dipole': 'straight_dipole',
@@ -44,7 +44,7 @@ def original_error_name(name):
     for native, original in [('shift_x', 'dx'), ('shift_y', 'dy'),
                              ('shift_s', 'ds'), ('rot_s_rad', 'roll')]:
         name = name.replace('_' + native, '_' + original)
-    for category, original in ORIGINAL_CATEGORIES.items():
+    for category, original in original_categories.items():
         prefix = f'on_error_{category}_'
         if name.startswith(prefix):
             return f'on_error_{original}_' + name[len(prefix):]
@@ -56,8 +56,8 @@ def original_error_definitions():
     from optics_tuning import error_recipe as source
 
     def offsets(sigmas):
-        return {source.AXES[axis]: dict(systematic=0., random_sigma=value)
-                for axis, value in sigmas.items() if axis in source.AXES}
+        return {source.axes[axis]: dict(systematic=0., random_sigma=value)
+                for axis, value in sigmas.items() if axis in source.axes}
 
     def field(name, categories, harmonics, **selection):
         return dict(name=name, magnet_categories=categories,
@@ -69,13 +69,13 @@ def original_error_definitions():
                   'fd_to_cs_decapole', 'cs_to_ds_quadrupole', 'straight_dipole',
                   'straight_quadrupole')
     alignments = [dict(name=category, magnet_categories=[category],
-                       axes=offsets(source.SIGMAS[ORIGINAL_CATEGORIES.get(category, category)]))
+                       axes=offsets(source.sigmas_by_category[original_categories.get(category, category)]))
                   for category in categories]
-    dipoles = deepcopy(source.ARC_DIPOLE)
+    dipoles = deepcopy(source.arc_dipole)
     for harmonic in ('a2', 'b3', 'a4'):
         dipoles[harmonic]['systematic_sign'] = 'alternating_arcs'
     fields = [
-        field('arc_quadrupole', ['arc_quadrupole'], source.ARC_QUAD),
+        field('arc_quadrupole', ['arc_quadrupole'], source.arc_quad),
         field('arc_sext_sf', ['arc_sextupole'],
               dict(b1=dict(systematic=0, random_sigma=20), b3=dict(systematic=0, random_sigma=2)),
               family_pattern='^SF.*$'),
@@ -93,16 +93,16 @@ def original_error_definitions():
               dict(main=dict(systematic=0, random_sigma=1.))),
         field('outer_ir_and_straight', ['cs_to_ds_quadrupole', 'straight_quadrupole'],
               dict(main=dict(systematic=0, random_sigma=2.)))]
-    return dict(SOURCE=source.SOURCE, TRUNCATION=source.TRUNCATION,
-        FIELD_ERROR_DEFAULTS=dict(reference_radius=source.REFERENCE_RADIUS, error_category='relative',
-                                  units='1e-4', reference='live', B_ref=None, integrated=None),
-        MAGNET_MISALIGNMENT_ERRORS=alignments, FIELD_ERRORS=fields,
-        GIRDER_MISALIGNMENT_ERRORS=offsets(source.GIRDER_SIGMAS),
-        BPM_READOUT_ERRORS=offsets(source.BPM_SIGMAS),
-        MAGNETIC_CENTRE_ERRORS=dict(arc_quadrupole=dict(
+    return dict(source=source.source, truncation=source.truncation,
+        field_error_defaults=dict(reference_radius=source.reference_radius, error_category='relative',
+                                  units='1e-4', reference='live', b_ref=None, integrated=None),
+        magnet_misalignment_errors=alignments, field_errors=fields,
+        girder_misalignment_errors=offsets(source.girder_sigmas),
+        bpm_readout_errors=offsets(source.bpm_sigmas),
+        magnetic_centre_errors=dict(arc_quadrupole=dict(
             shift_x=dict(systematic=33e-6, random_sigma=61e-6),
             shift_y=dict(systematic=0., random_sigma=22e-6))),
-        ELEMENT_ERROR_OVERRIDES={}, EXCLUDED_ELEMENTS=[])
+        element_error_overrides={}, excluded_elements=[])
 
 
 def expanded_field_records(metadata):
@@ -151,7 +151,7 @@ def original_recipe_records(metadata, samples, knob_names):
         record.pop('main_order', None)
         record.pop('main_is_skew', None)
         if 'category' in record:
-            record['category'] = ORIGINAL_CATEGORIES.get(record['category'], record['category'])
+            record['category'] = original_categories.get(record['category'], record['category'])
         record['alignment'] = random_values(expanded_alignment(record))
         if 'magnetic_centre' in record:
             centre = record['magnetic_centre']
@@ -166,7 +166,7 @@ def original_recipe_records(metadata, samples, knob_names):
             assert term['reference'] == 'live'
             assert term['reference_frame'] == 'line'
             assert term['units'] == '1e-4'
-            assert term['B_ref'] is None and term['integrated'] is None
+            assert term['b_ref'] is None and term['integrated'] is None
             assert term['reference_radius_m'] == metadata['reference_radius_m']
             assert term['truncation'] == metadata['gaussian_cut']
             assert term['switch'] is None

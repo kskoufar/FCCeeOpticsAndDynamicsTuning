@@ -8,7 +8,7 @@ import xpart as xp
 import xtrack as xt
 
 from shared import lattice_tools
-from errors import ERROR_FAMILY_SWITCHES, disable_error_families
+from lattice_preparation.errors import error_family_switches, disable_error_families
 from constructor_cells import run_cells, run_optics_cells, settings_namespace
 
 
@@ -33,14 +33,14 @@ def test_nominal_optics_preserves_the_ring_and_reports_only_on_request(capsys):
         assert twiss['betx', ip] == pytest.approx(2.)
         assert twiss['bety', ip] == pytest.approx(3.)
     assert line._radiation_model is None
-    assert all(switch not in line.vars for switch in ERROR_FAMILY_SWITCHES)
+    assert all(switch not in line.vars for switch in error_family_switches)
     assert list(line.element_names) == names
     np.testing.assert_equal(line.get('ring_map').to_dict(), settings)
     output = capsys.readouterr().out
     assert 'Nominal tunes' not in output and 'Chromaticities' not in output
     assert 'Interaction-point beta functions' not in output
 
-    lattice_tools.print_4d_optics(twiss, namespace['BEAM_BEAM']['ips'])
+    lattice_tools.print_4d_optics(twiss, namespace['beam_beam_settings']['ips'])
     output = capsys.readouterr().out
     assert 'Qx = 0.3100000000' in output and 'Qy = 0.3200000000' in output
     assert 'dQx' in output and 'dQy' in output and '[m]' in output
@@ -53,7 +53,7 @@ def test_nominal_optics_measures_loaded_errors_until_user_disables_them(tmp_path
                              'qd': xt.Quadrupole(length=.4, k1=-.5), 'd2': xt.Drift(length=1.)})
     line.particle_ref = xp.Particles(p0c=45.6e9, mass0=xp.ELECTRON_MASS_EV)
     nominal = line.twiss(method='4d')
-    for switch in ERROR_FAMILY_SWITCHES:
+    for switch in error_family_switches:
         line[switch] = 1.
     line.ref['qf'].k1 = .5 + .005 * line.ref['on_error_field']
     with_errors = line.twiss(method='4d')
@@ -66,10 +66,10 @@ def test_nominal_optics_measures_loaded_errors_until_user_disables_them(tmp_path
     twiss = ns['tw4d']
     for quantity in ('qx', 'qy', 'dqx', 'dqy'):
         assert twiss[quantity] == pytest.approx(with_errors[quantity])
-    assert all(line[switch] == 1. for switch in ERROR_FAMILY_SWITCHES)
+    assert all(line[switch] == 1. for switch in error_family_switches)
     disable_error_families(line)
     twiss = run_optics_cells(line, [])['tw4d']
-    assert all(line[switch] == 0. for switch in ERROR_FAMILY_SWITCHES)
+    assert all(line[switch] == 0. for switch in error_family_switches)
     assert line['qf'].k1 == pytest.approx(.5)
     assert twiss.qx == pytest.approx(nominal.qx, abs=1e-10)
     assert twiss.qy == pytest.approx(nominal.qy, abs=1e-10)
@@ -82,8 +82,8 @@ def test_matching_uses_tapered_optics_and_keeps_user_error_settings(installed, s
                                                        dqx=1.738, dqy=-2.426)})
     line.particle_ref = xp.Particles(p0c=45.6e9, mass0=xp.ELECTRON_MASS_EV)
     ns = settings_namespace()
-    ns.update(line=line, SIDEBAND=sideband)
-    ns['BEAM_BEAM']['ips'] = []
+    ns.update(line=line, sideband=sideband)
+    ns['beam_beam_settings']['ips'] = []
     if installed:
         run_cells(ns, 7)  # The optional 4D measurement differs from the tapered optics.
     expected = dict(qx=.4123, qy=.3281, dqx=1.81, dqy=-2.39)
@@ -136,7 +136,7 @@ def test_matcher_runs_each_time_with_the_supplied_targets(monkeypatch):
 
 def test_matching_uses_each_beams_current_synchrotron_tune(monkeypatch):
     ns = settings_namespace()
-    ns['SIDEBAND'] = .2
+    ns['sideband'] = .2
     nominal = dict(qx=.3123, qy=.3279, dqx=1.74, dqy=-2.43)
     for prefix, qs in [('', .04), ('opposing_beam_', .05)]:
         ns[prefix + 'line'] = SimpleNamespace(

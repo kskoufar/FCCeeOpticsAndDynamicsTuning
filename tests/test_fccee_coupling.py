@@ -164,8 +164,8 @@ def test_weighted_pair_responses_follow_both_magnets(temp_context_default_func):
                 env.new(f'd{label}', xt.Drift, length=1.)])
     line = env.new_line(components=names)
     for section, command, elements, field in [
-            ('ORBIT', 'steer', {'hf0': 1, 'hd2': -1}, 'knl[0]'),
-            ('COUPLING', 'skew', {'sf0': 1, 'sd2': -1}, 'ksl[1]')]:
+            ('orbit', 'steer', {'hf0': 1, 'hd2': -1}, 'knl[0]'),
+            ('coupling', 'skew', {'sf0': 1, 'sd2': -1}, 'ksl[1]')]:
         target = dict(elements=elements, field=field, weight=dict(name=command + '_weight', value=1.))
         knobs.install_knobs(line, {section: dict(switch='enable_' + command,
             knobs=[dict(knob_name=command, targets=[target])])})

@@ -32,7 +32,7 @@ def correction(monkeypatch):
     module = importlib.import_module('optics_tuning.workflows.correction_workflow')
     # The full-lattice comparison exercises construction and physics. Here we
     # isolate accepted-state updates and snapshots from the expensive FCC-specific preparation.
-    state = object.__new__(module.FCCeeCorrection)
+    state = object.__new__(module.fccee_correction)
     state.line = xt.Line(elements=[xt.Drift(length=1)])
     state.line.vars.update(
         dict(orbit=2., quad=3., skew=4., tune=12., on_error_bpm=.2, on_error_field=.1,
@@ -59,8 +59,8 @@ def correction(monkeypatch):
     state.target_error_fraction = None
     state.optimizers = SimpleNamespace(**{name: stub_optimizer() for name in
         ('optics', 'orbit_x', 'orbit_y', 'coupling', 'tunes')})
-    state.optimizers.optics.settings = copy(importlib.import_module('optics_tuning.corr_optics').DEFAULT_OPTICS_CORR_SETTINGS)
-    state.optimizers.coupling.settings = copy(importlib.import_module('optics_tuning.corr_coupling').DEFAULT_COUPLING_CORR_SETTINGS)
+    state.optimizers.optics.settings = copy(importlib.import_module('optics_tuning.corr_optics').default_optics_corr_settings)
+    state.optimizers.coupling.settings = copy(importlib.import_module('optics_tuning.corr_coupling').default_coupling_corr_settings)
     state.last_accepted_twiss = SimpleNamespace(
         particle_on_co=object(), x=[1.0], px=[2.0], y=[3.0], py=[4.0], qx=1.2, qy=2.3, delta=[0.0], c_minus=1e-4
     )
@@ -363,7 +363,7 @@ def diagnostic_optimizer(module_name, settings_name, reference):
     # Test metric/goal methods independently of the expensive response setup.
     module = importlib.import_module(module_name)
     from functools import partial
-    base = importlib.import_module('optics_tuning.correction_optimizer').CorrectionOptimizer
+    base = importlib.import_module('optics_tuning.correction_optimizer').correction_optimizer
     opt = object.__new__(base)
     for name in ('compute_metrics', 'goal', 'print_metrics'):
         setattr(opt, name, partial(getattr(module, name), opt))
@@ -381,9 +381,9 @@ def diagnostic_optimizer(module_name, settings_name, reference):
 
 def test_execution_methods_set_limits_and_snapshots_leave_them_unchanged(correction, monkeypatch):
     reference = correction.last_accepted_twiss
-    optics = diagnostic_optimizer('optics_tuning.corr_optics', 'DEFAULT_OPTICS_CORR_SETTINGS', reference)
-    coupling = diagnostic_optimizer('optics_tuning.corr_coupling', 'DEFAULT_COUPLING_CORR_SETTINGS', reference)
-    orbit = diagnostic_optimizer('optics_tuning.corr_orbit', 'DEFAULT_ORBIT_CORR_SETTINGS', reference)
+    optics = diagnostic_optimizer('optics_tuning.corr_optics', 'default_optics_corr_settings', reference)
+    coupling = diagnostic_optimizer('optics_tuning.corr_coupling', 'default_coupling_corr_settings', reference)
+    orbit = diagnostic_optimizer('optics_tuning.corr_orbit', 'default_orbit_corr_settings', reference)
     correction.optimizers = SimpleNamespace(optics=optics, coupling=coupling, orbit=orbit)
     monkeypatch.setattr(correction, 'goals_met', lambda tw, **kwargs: True)
     monkeypatch.setattr(correction, 'twiss', lambda *a, **k: pytest.fail('Unexpected Twiss'))
@@ -428,7 +428,7 @@ def test_execution_methods_set_limits_and_snapshots_leave_them_unchanged(correct
     ('coupling_rms', 'rdt_rms_tol'), ('coupling_ip', 'rdt_ip_tol'),
     ('c_minus', 'c_minus_tol'), ('dy_rms', 'dy_rms_tol'), ('dy_ip', 'dy_ip_tol')])
 def test_coupling_goal_limits_are_strict(correction, key, tolerance):
-    opt = diagnostic_optimizer('optics_tuning.corr_coupling', 'DEFAULT_COUPLING_CORR_SETTINGS', correction.last_accepted_twiss)
+    opt = diagnostic_optimizer('optics_tuning.corr_coupling', 'default_coupling_corr_settings', correction.last_accepted_twiss)
     metrics = dict(coupling_rms=np.zeros(2), coupling_ip=0., c_minus=0.,
                    dy_rms=0., dy_ip=0.)
     opt.compute_metrics = lambda tw: metrics
@@ -447,7 +447,7 @@ def test_coupling_goal_limits_are_strict(correction, key, tolerance):
 
 
 def test_additional_correction_participates_in_workflow(correction):
-    base = importlib.import_module('optics_tuning.correction_optimizer').CorrectionOptimizer
+    base = importlib.import_module('optics_tuning.correction_optimizer').correction_optimizer
 
     def compute_metrics(optimizer, tw):
         return {'chromaticity': tw['chromaticity']}
@@ -510,7 +510,7 @@ def test_optics_goal_computes_errors_without_aggregate_metrics(correction, monke
     reference = SimpleNamespace(
         betx=np.ones(1000), bety=np.ones(1000), dx=np.zeros(1000),
         alfx=np.zeros(1000), alfy=np.zeros(1000), qx=0., qy=0.)
-    opt = diagnostic_optimizer('optics_tuning.corr_optics', 'DEFAULT_OPTICS_CORR_SETTINGS', reference)
+    opt = diagnostic_optimizer('optics_tuning.corr_optics', 'default_optics_corr_settings', reference)
     opt.dispersion_indices = np.array([0, 1])
     opt.ip_indices = np.array([1])
     correction.optimizers.optics = opt
@@ -565,7 +565,7 @@ def test_optics_targets_use_relative_beta_and_physical_alpha(correction, monkeyp
     physical_response = response.copy()
     physical_response[2:4] += np.array([1., -2.])[:, None] * response[:2]
     physical_response[:2] *= np.array([10., 20.])[:, None]
-    settings = copy(module.DEFAULT_OPTICS_CORR_SETTINGS)
+    settings = copy(module.default_optics_corr_settings)
     weights = np.array([settings.ir_beta_weight, settings.ir_beta_weight,
                         settings.alpha_ip_weight, settings.alpha_ip_weight,
                         (settings.beta_err_rms_tol / settings.horizontal_dispersion_rms_tol)
@@ -616,7 +616,7 @@ def test_optics_targets_use_relative_beta_and_physical_alpha(correction, monkeyp
 
 
 def test_correction_optimizer_tags_outcome_only_when_requested(correction):
-    base = importlib.import_module('optics_tuning.correction_optimizer').CorrectionOptimizer
+    base = importlib.import_module('optics_tuning.correction_optimizer').correction_optimizer
     correction.line['quad'] = 1.
     calls = []
 
@@ -654,7 +654,7 @@ def test_optics_keeps_worsening_steps_until_goal_or_budget(correction, monkeypat
 
     action = xt.Action(no_tracking)
     baseline = stub_twiss(error=0.75, inactive=0.)
-    base = importlib.import_module('optics_tuning.correction_optimizer').CorrectionOptimizer
+    base = importlib.import_module('optics_tuning.correction_optimizer').correction_optimizer
     opt = base(correction.line, baseline, settings=SimpleNamespace(),
         compute_metrics=lambda opt, tw: {}, goal=lambda opt, tw: False,
         vary=[xd.Vary('quad', correction.line.vars, step=1e-6)],
@@ -756,14 +756,14 @@ def test_tune_step_in_main_cycle(correction, monkeypatch, twiss_fails):
     action = xt.Action(lambda: pytest.fail('Unexpected optimizer evaluation'))
     baseline = stub_twiss(tunes=np.array([12., 3.]))
     tune_module = importlib.import_module('optics_tuning.corr_tune')
-    opt = diagnostic_optimizer('optics_tuning.corr_tune', 'DEFAULT_TUNE_CORR_SETTINGS', None)
+    opt = diagnostic_optimizer('optics_tuning.corr_tune', 'default_tune_corr_settings', None)
     xd.Optimize.__init__(opt,
         vary=[xd.Vary(name, correction.line.vars, step=1e-6) for name in ('tune', 'quad')],
         targets=[action.target(lambda tw, i=i: tw.tunes[i], value=value, tol=1e-15)
                  for i, value in enumerate([1., 2.])],
         action_results={action: baseline}, show_call_counter=False)
     opt.set_response(np.eye(2))
-    opt.settings = copy(tune_module.DEFAULT_TUNE_CORR_SETTINGS)
+    opt.settings = copy(tune_module.default_tune_corr_settings)
     for target in opt.targets:
         target.tol = opt.settings.tune_tol
     opt.goal = lambda tw: np.all(np.abs(tw.tunes - [1., 2.]) < opt.settings.tune_tol)
@@ -802,7 +802,7 @@ def test_tunes_allow_non_improving_iterations_until_limit(correction, monkeypatc
     correction.line['tune'] = 1.
     action = xt.Action(lambda: pytest.fail('Unexpected optimizer evaluation'))
     tune_module = importlib.import_module('optics_tuning.corr_tune')
-    opt = diagnostic_optimizer('optics_tuning.corr_tune', 'DEFAULT_TUNE_CORR_SETTINGS', None)
+    opt = diagnostic_optimizer('optics_tuning.corr_tune', 'default_tune_corr_settings', None)
     xd.Optimize.__init__(opt,
         vary=[xd.Vary('tune', correction.line.vars, step=1e-6)],
         targets=[action.target('qx', value=0., tol=1e-12)],
@@ -810,7 +810,7 @@ def test_tunes_allow_non_improving_iterations_until_limit(correction, monkeypatc
     # The actual response is twice this value, so full steps oscillate with
     # unchanged penalty. Only the main iteration budget should reject them.
     opt.set_response(np.array([[1.]]))
-    opt.settings = copy(tune_module.DEFAULT_TUNE_CORR_SETTINGS)
+    opt.settings = copy(tune_module.default_tune_corr_settings)
     for target in opt.targets:
         target.tol = opt.settings.tune_tol
     opt.goal = lambda tw: abs(tw.qx) < opt.settings.tune_tol
@@ -896,15 +896,15 @@ def test_module_metrics_match_expected_errors(correction, monkeypatch):
     ip_indices = np.array([3])
     alignment = lambda: (np.array([.1e-6, -.2e-6]), np.array([-.3e-6, .4e-6]),
                          np.array([.1, -.2]))
-    optics = diagnostic_optimizer('optics_tuning.corr_optics', 'DEFAULT_OPTICS_CORR_SETTINGS', reference)
+    optics = diagnostic_optimizer('optics_tuning.corr_optics', 'default_optics_corr_settings', reference)
     optics.dispersion_indices, optics.ip_indices = dispersion_indices, ip_indices
-    coupling = diagnostic_optimizer('optics_tuning.corr_coupling', 'DEFAULT_COUPLING_CORR_SETTINGS', reference)
+    coupling = diagnostic_optimizer('optics_tuning.corr_coupling', 'default_coupling_corr_settings', reference)
     coupling.coupling_indices, coupling.ip_indices = dispersion_indices, ip_indices
-    tunes = diagnostic_optimizer('optics_tuning.corr_tune', 'DEFAULT_TUNE_CORR_SETTINGS', reference)
+    tunes = diagnostic_optimizer('optics_tuning.corr_tune', 'default_tune_corr_settings', reference)
     monkeypatch.setattr(orbit, 'monitor_alignment', lambda optimizer: alignment())
     orbit_opts = []
     for plane in 'xy':
-        opt = diagnostic_optimizer('optics_tuning.corr_orbit', 'DEFAULT_ORBIT_CORR_SETTINGS', reference)
+        opt = diagnostic_optimizer('optics_tuning.corr_orbit', 'default_orbit_corr_settings', reference)
         opt.plane, opt.monitor_indices = plane, monitor_indices
         orbit_opts.append(opt)
     correction.optimizers = SimpleNamespace(optics=optics, coupling=coupling, tunes=tunes,
@@ -1044,7 +1044,7 @@ def test_second_order_knobs_are_scaled_once_and_rolled_back(correction, monkeypa
 def test_chromaticity_trim_scales_once_around_the_nominal_family_strength(correction):
     module = importlib.import_module('optics_tuning.corr_chromaticity')
     # Installation needs only the family variables, even with no sextupole elements.
-    for family in module.SEXTUPOLE_FAMILY_KNOBS:
+    for family in module.sextupole_family_knobs:
         correction.line[family] = .2
     knobs = module.install_chromaticity_knobs(correction.line)
     correction.line[knobs[0]] = .4
@@ -1265,7 +1265,7 @@ def test_shared_reference_uses_nominal_correction_settings(correction, monkeypat
 
     monkeypatch.setattr(line, 'twiss', twiss)
     prepare_reference = importlib.import_module('optics_tuning.workflows.correction_workflow').prepare_reference
-    result = prepare_reference(line, delta_chrom=3e-4, steps_R_matrix={'dx': 2e-8})
+    result = prepare_reference(line, delta_chrom=3e-4, steps_r_matrix={'dx': 2e-8})
     assert len(calls) == 1
     assert result is reference
     assert 'on_nonlinear' not in line.vars
@@ -1330,10 +1330,10 @@ def test_constructor_uses_supplied_reference_before_starting_ramp(correction, mo
         return reference
 
     monkeypatch.setattr(line, 'twiss', twiss)
-    settings = copy(module.corr_second_order_chrom.DEFAULT_SECOND_ORDER_CHROM_SETTINGS)
+    settings = copy(module.corr_second_order_chrom.default_second_order_chrom_settings)
     settings.delta_chrom = 3e-4
-    state = module.FCCeeCorrection(
-        line=line, reference_twiss=reference, steps_R_matrix={'dx': 2e-8}, error_strengths=requested,
+    state = module.fccee_correction(
+        line=line, reference_twiss=reference, steps_r_matrix={'dx': 2e-8}, error_strengths=requested,
         optimizer_settings={'second_order_chrom': settings}, log=lambda *a: None)
     assert state.reference is reference
     assert state.monitor_names == ['bpm_test']

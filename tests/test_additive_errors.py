@@ -7,11 +7,11 @@ import pytest
 import xpart as xp
 import xtrack as xt
 
-from errors import STATIC_ERROR_FAMILY_SWITCHES
-import errors
-from circuits_and_families import main_field, remember_main_field
+from lattice_preparation.errors import static_error_family_switches
+from lattice_preparation import errors
+from lattice_preparation.circuits_and_families import main_field, remember_main_field
 from error_records import mapping_for
-from lattice_io import read_yaml
+from shared.paths import read_yaml
 
 
 def add_fields(line, rules, api='common', seed=12345):
@@ -22,7 +22,7 @@ def add_fields(line, rules, api='common', seed=12345):
             key: value for key, value in rule.items() if key not in ('elements', 'error_type')}})
             for rule in rules]
         sampled = errors.sample_errors(line, dict(
-            TRUNCATION=3., FIELD_ERROR_DEFAULTS=dict(reference_radius=.01), FIELD_ERRORS=entries), {}, seed=seed)
+            truncation=3., field_error_defaults=dict(reference_radius=.01), field_errors=entries), {}, seed=seed)
     errors.install_magnet_field_errors(line, sampled)
     return sampled
 
@@ -183,14 +183,14 @@ def test_input_quality_is_preserved_without_entering_later_main_references(skew)
 
 
 def mechanical_recipe(**sources):
-    return dict(TRUNCATION=3., **sources)
+    return dict(truncation=3., **sources)
 
 
 def test_standalone_installers_share_one_sample_record_per_recipe():
     line = xt.Line(elements={'q': xt.Quadrupole(length=1., k1=.3)})
     recipe = mechanical_recipe(
-        MAGNET_MISALIGNMENT_ERRORS=[dict(elements=['q'], axes=dict(shift_x=dict(systematic=20e-6)))],
-        FIELD_ERRORS=[dict(elements=['q'], error_category='absolute', harmonics=dict(k1=dict(systematic=.04)))])
+        magnet_misalignment_errors=[dict(elements=['q'], axes=dict(shift_x=dict(systematic=20e-6)))],
+        field_errors=[dict(elements=['q'], error_category='absolute', harmonics=dict(k1=dict(systematic=.04)))])
 
     for batch in (1, 2):
         samples = errors.sample_errors(line, recipe, {}, seed=11)
@@ -211,7 +211,7 @@ def test_standalone_installers_share_one_sample_record_per_recipe():
 def test_adding_offsets_after_reloading_a_compact_alignment(tmp_path):
     line = xt.Line(elements={'q': xt.Quadrupole(length=1.)})
     mapping = {'Q': [dict(category='arc_quadrupole', elements=['q'])]}
-    recipe = mechanical_recipe(MAGNET_MISALIGNMENT_ERRORS=[dict(
+    recipe = mechanical_recipe(magnet_misalignment_errors=[dict(
         name='arc_quadrupole', elements=['q'], axes=dict(shift_x=dict(random_sigma=20e-6)))])
     errors.install_errors(line, recipe, mapping, seed=11)
     path = tmp_path / 'line.json.gz'
@@ -222,7 +222,7 @@ def test_adding_offsets_after_reloading_a_compact_alignment(tmp_path):
     assert set(initial['random']) == {'shift_x'}
     draw = initial['random']['shift_x']
     for seed, offset in [(12, 0.), (13, 4e-6)]:
-        recipe['MAGNET_MISALIGNMENT_ERRORS'][0]['axes']['shift_x'] = dict(systematic=offset)
+        recipe['magnet_misalignment_errors'][0]['axes']['shift_x'] = dict(systematic=offset)
         errors.install_errors(line, recipe, mapping, seed=seed)
     rows = errors.get_misalignment_error_summary(line)
     assert [row['random'] for row in rows] == [draw, 0., 0.]
@@ -239,7 +239,7 @@ def test_adding_offsets_after_reloading_a_compact_alignment(tmp_path):
 def test_separate_alignment_prescriptions_keep_their_own_indices():
     line = xt.Line(elements={'q': xt.Quadrupole(length=1.)})
     mapping = {'Q': [dict(category='arc_quadrupole', elements=['q'])]}
-    recipe = mechanical_recipe(MAGNET_MISALIGNMENT_ERRORS=[
+    recipe = mechanical_recipe(magnet_misalignment_errors=[
         dict(name='arc_quadrupole', elements=['q'], axes={axis: dict(random_sigma=20e-6)})
         for axis in ('shift_x', 'shift_y')])
     samples = errors.sample_errors(line, recipe, mapping)
@@ -252,7 +252,7 @@ def test_separate_alignment_prescriptions_keep_their_own_indices():
 
 def test_repeated_alignment_reports_preserve_each_draw_and_its_origin(tmp_path):
     line = xt.Line(elements={'q': xt.Quadrupole(length=1., k1=.3)})
-    recipe = mechanical_recipe(MAGNET_MISALIGNMENT_ERRORS=[
+    recipe = mechanical_recipe(magnet_misalignment_errors=[
         dict(name=name, elements=['q'], axes=dict(shift_x=dict(random_sigma=20e-6)))
         for name in ('assembly', 'survey')])
     errors.install_errors(line, recipe, {}, seed=11)
@@ -273,11 +273,11 @@ def test_repeated_alignment_reports_preserve_each_draw_and_its_origin(tmp_path):
 @pytest.mark.parametrize('cut', [0., -1., float('nan')])
 def test_invalid_recipe_truncation_stops_before_drawing(cut, monkeypatch):
     line = xt.Line(elements={'q': xt.Quadrupole(length=1., k1=.3)})
-    recipe = mechanical_recipe(MAGNET_MISALIGNMENT_ERRORS=[
+    recipe = mechanical_recipe(magnet_misalignment_errors=[
         dict(elements=['q'], axes=dict(shift_x=dict(random_sigma=50e-6)))])
-    recipe['TRUNCATION'] = cut
+    recipe['truncation'] = cut
     monkeypatch.setattr(errors, 'truncated_normal', lambda *_: pytest.fail('Unexpected random draw'))
-    with pytest.raises(ValueError, match='TRUNCATION'):
+    with pytest.raises(ValueError, match='truncation'):
         errors.install_errors(line, recipe, {})
     assert line['q'].shift_x == 0. and 'tuning_errors' not in line.metadata
 
@@ -288,9 +288,9 @@ def test_mechanical_alignment_rejects_field_strength_before_installation(source)
     mapping = {'Q': [dict(circuit='c', region='ARC12', category='arc_quadrupole', elements=['q'])]}
     axes = dict(shift_x=dict(systematic=50e-6), k1=dict(systematic=10.))
     if source == 'magnet':
-        recipe = mechanical_recipe(MAGNET_MISALIGNMENT_ERRORS=[dict(elements=['q'], axes=axes)])
+        recipe = mechanical_recipe(magnet_misalignment_errors=[dict(elements=['q'], axes=axes)])
     else:
-        recipe = mechanical_recipe(GIRDER_MISALIGNMENT_ERRORS=axes)
+        recipe = mechanical_recipe(girder_misalignment_errors=axes)
     with pytest.raises(ValueError, match='k1'):
         errors.install_errors(line, recipe, mapping)
     assert line['q'].shift_x == 0.
@@ -299,13 +299,13 @@ def test_mechanical_alignment_rejects_field_strength_before_installation(source)
 
 
 @pytest.mark.parametrize('section, layout', [
-    ('MAGNET_MISALIGNMENT_ERRORS', 'entries'),
-    ('GIRDER_MISALIGNMENT_ERRORS', 'axes'),
-    ('MAGNETIC_CENTRE_ERRORS', 'entries'),
-    ('MAGNETIC_CENTRE_ERRORS', 'categories'),
-    ('BPM_READOUT_ERRORS', 'entries'),
-    ('BPM_READOUT_ERRORS', 'axes'),
-    ('MAGNET_MISALIGNMENT_ERRORS', 'unmatched'),
+    ('magnet_misalignment_errors', 'entries'),
+    ('girder_misalignment_errors', 'axes'),
+    ('magnetic_centre_errors', 'entries'),
+    ('magnetic_centre_errors', 'categories'),
+    ('bpm_readout_errors', 'entries'),
+    ('bpm_readout_errors', 'axes'),
+    ('magnet_misalignment_errors', 'unmatched'),
 ])
 @pytest.mark.parametrize('key, value', [('random_sigm', 50e-6), ('random_sigma', -50e-6)])
 def test_invalid_alignment_statistic_stops_before_drawing(section, layout, key, value, monkeypatch):
@@ -339,14 +339,14 @@ def test_invalid_alignment_override_identifies_the_setting(source, key, value, m
     if source == 'misalignment':
         patch = [{}, patch]  # Override only the second mechanical contribution.
     recipe = mechanical_recipe(
-        MAGNET_MISALIGNMENT_ERRORS=[entry, entry], MAGNETIC_CENTRE_ERRORS=[entry],
-        BPM_READOUT_ERRORS=[entry], GIRDER_MISALIGNMENT_ERRORS=axes,
-        ELEMENT_ERROR_OVERRIDES={target: {source: {'shift_x': patch}}})
+        magnet_misalignment_errors=[entry, entry], magnetic_centre_errors=[entry],
+        bpm_readout_errors=[entry], girder_misalignment_errors=axes,
+        element_error_overrides={target: {source: {'shift_x': patch}}})
     monkeypatch.setattr(errors, 'truncated_normal', lambda *_: pytest.fail('Unexpected random draw'))
     with pytest.raises(ValueError, match=key) as caught:
         errors.install_errors(line, recipe, mapping)
     message = str(caught.value)
-    assert 'ELEMENT_ERROR_OVERRIDES' in message and source in message and 'shift_x' in message
+    assert 'element_error_overrides' in message and source in message and 'shift_x' in message
     assert line['q'].shift_x == 0. and 'tuning_errors' not in line.metadata
 
 
@@ -354,7 +354,7 @@ def test_invalid_alignment_override_identifies_the_setting(source, key, value, m
 def test_zero_or_omitted_alignment_width_keeps_the_fixed_shift(width):
     line = xt.Line(elements={'q': xt.Quadrupole(length=1., k1=.3)})
     axes = dict(shift_x=dict(random_sigma=50e-6), shift_y=dict(systematic=-20e-6, **width))
-    recipe = mechanical_recipe(MAGNET_MISALIGNMENT_ERRORS=[dict(elements=['q'], axes=axes)])
+    recipe = mechanical_recipe(magnet_misalignment_errors=[dict(elements=['q'], axes=axes)])
     sample = errors.sample_errors(line, recipe, {}, seed=12345)['magnets']['q']['alignment']
     assert sample['shift_x']['systematic'] == 0. and sample['shift_x']['random'] != 0.
     assert sample['shift_y'] == dict(systematic=-20e-6, random=0., definition=0, name=None)
@@ -373,16 +373,16 @@ def test_alignment_units_apply_to_all_sources_and_element_overrides(units, shift
 
     def recipe(shift, roll):
         return mechanical_recipe(
-            MAGNET_MISALIGNMENT_ERRORS=[dict(elements=['q'], axes=dict(
+            magnet_misalignment_errors=[dict(elements=['q'], axes=dict(
                 shift_s=dict(random_sigma=64 * shift), rot_s_rad=dict(systematic=32 * roll)))],
-            GIRDER_MISALIGNMENT_ERRORS=dict(shift_x=dict(systematic=32 * shift, random_sigma=8 * shift)),
-            MAGNETIC_CENTRE_ERRORS=[dict(elements=['q'], axes=dict(
+            girder_misalignment_errors=dict(shift_x=dict(systematic=32 * shift, random_sigma=8 * shift)),
+            magnetic_centre_errors=[dict(elements=['q'], axes=dict(
                 shift_y=dict(systematic=-16 * shift, random_sigma=4 * shift)))],
-            BPM_READOUT_ERRORS=[dict(elements=['q'], axes=dict(
+            bpm_readout_errors=[dict(elements=['q'], axes=dict(
                 rot_s_rad=dict(systematic=32 * roll, random_sigma=8 * roll)))],
-            FIELD_ERRORS=[dict(elements=['q'], harmonics=dict(
+            field_errors=[dict(elements=['q'], harmonics=dict(
                 b3=dict(systematic=3., random_sigma=2., reference_radius=.01)))],
-            ELEMENT_ERROR_OVERRIDES={
+            element_error_overrides={
                 'q': dict(misalignment=dict(shift_s=[dict(systematic=8 * shift)]),
                           magnetic_centre=dict(shift_y=dict(random_sigma=16 * shift)),
                           girder_misalignment=dict(shift_x=dict(random_sigma=4 * shift)),
@@ -391,7 +391,7 @@ def test_alignment_units_apply_to_all_sources_and_element_overrides(units, shift
 
     si = recipe(shift_factor, roll_factor)
     converted = recipe(1, 1)
-    converted['ALIGNMENT_UNITS'] = units
+    converted['alignment_units'] = units
     before = deepcopy(converted)
     expected = errors.sample_errors(line, si, mapping, seed=2026)
     assert errors.sample_errors(line, converted, mapping, seed=2026) == expected
@@ -404,7 +404,7 @@ def test_alignment_units_apply_to_all_sources_and_element_overrides(units, shift
 ])
 def test_invalid_alignment_unit_identifies_the_setting(key, value):
     line = xt.Line(elements={'q': xt.Quadrupole(length=1., k1=.3)})
-    definition = mechanical_recipe(ALIGNMENT_UNITS={key: value}, MAGNET_MISALIGNMENT_ERRORS=[
+    definition = mechanical_recipe(alignment_units={key: value}, magnet_misalignment_errors=[
         dict(elements=['q'], axes=dict(shift_x=dict(systematic=5), rot_s_rad=dict(systematic=3)))])
     with pytest.raises(ValueError, match=key):
         errors.sample_errors(line, definition, {})
@@ -416,26 +416,26 @@ def test_later_support_and_bpm_errors_keep_parent_motion_once(girder_first, tmp_
                              'bpm_q': xt.Marker(), 's': xt.Sextupole(length=.2, k2=.4)})
     mapping = {family: [dict(circuit=None, region=None, category=category, elements=[name])]
                for family, category, name in [('Q', 'arc_quadrupole', 'q'), ('S', 'arc_sextupole', 's')]}
-    support = dict(GIRDER_MISALIGNMENT_ERRORS=dict(
+    support = dict(girder_misalignment_errors=dict(
         shift_x=dict(systematic=.0002), rot_s_rad=dict(systematic=.0006)),
-        MAGNET_MISALIGNMENT_ERRORS=[dict(elements=['q'], axes=dict(
+        magnet_misalignment_errors=[dict(elements=['q'], axes=dict(
             shift_x=dict(systematic=.0001), rot_s_rad=dict(systematic=.0004)))])
-    first = mechanical_recipe(BPM_READOUT_ERRORS=dict(
+    first = mechanical_recipe(bpm_readout_errors=dict(
         shift_x=dict(systematic=.00001), rot_s_rad=dict(systematic=.00002)))
     if girder_first:
         first.update(support)
     errors.install_errors(line, first, mapping, seed=11)
-    for switch in (*STATIC_ERROR_FAMILY_SWITCHES, 'on_error_girder'):
+    for switch in (*static_error_family_switches, 'on_error_girder'):
         line[switch] = 1.
     if not girder_first:
         errors.install_errors(line, mechanical_recipe(**support), mapping, seed=22)
     assert errors.get_bpm_alignment(line)['bpm_q']['shift_x'] == pytest.approx(.000510)
     assert errors.get_bpm_alignment(line)['bpm_q']['rot_s_rad'] == pytest.approx(.000620)
     extra = mechanical_recipe(
-        GIRDER_MISALIGNMENT_ERRORS=dict(shift_x=dict(systematic=.00006), rot_s_rad=dict(systematic=.00008)),
-        MAGNET_MISALIGNMENT_ERRORS=[dict(elements=['q'], axes=dict(
+        girder_misalignment_errors=dict(shift_x=dict(systematic=.00006), rot_s_rad=dict(systematic=.00008)),
+        magnet_misalignment_errors=[dict(elements=['q'], axes=dict(
             shift_x=dict(systematic=.00005), rot_s_rad=dict(systematic=.00004)))],
-        BPM_READOUT_ERRORS=dict(shift_x=dict(systematic=.000007), rot_s_rad=dict(systematic=.000009)))
+        bpm_readout_errors=dict(shift_x=dict(systematic=.000007), rot_s_rad=dict(systematic=.000009)))
     samples = deepcopy(line.metadata['tuning_errors']['bpm_samples'])
     errors.install_errors(line, extra, mapping, seed=33)
     assert line['q'].rot_s_rad == .0005  # Design tilt of the input quadrupole.
@@ -445,19 +445,19 @@ def test_later_support_and_bpm_errors_keep_parent_motion_once(girder_first, tmp_
     assert errors.get_bpm_alignment(line)['bpm_q']['shift_x'] == pytest.approx(.000627)
     assert errors.get_bpm_alignment(line)['bpm_q']['rot_s_rad'] == pytest.approx(.000709)
     assert line.metadata['tuning_errors']['bpm_samples']['bpm_q']['shift_x']['contributions'][0]['systematic'] == samples['bpm_q']['shift_x']['systematic']
-    errors.install_errors(line, mechanical_recipe(GIRDER_MISALIGNMENT_ERRORS=dict(
+    errors.install_errors(line, mechanical_recipe(girder_misalignment_errors=dict(
         shift_x=dict(systematic=.0001), rot_s_rad=dict(systematic=.0002))), mapping, seed=44)
     assert errors.get_bpm_alignment(line)['bpm_q']['shift_x'] == pytest.approx(.000727)
     assert errors.get_bpm_alignment(line)['bpm_q']['rot_s_rad'] == pytest.approx(.000909)
     errors.install_errors(line, mechanical_recipe(
-        MAGNETIC_CENTRE_ERRORS=dict(arc_quadrupole=dict(shift_y=dict(systematic=.000003))),
-        BPM_READOUT_ERRORS=dict(shift_y=dict(systematic=.000005))), mapping, seed=55)
+        magnetic_centre_errors=dict(arc_quadrupole=dict(shift_y=dict(systematic=.000003))),
+        bpm_readout_errors=dict(shift_y=dict(systematic=.000005))), mapping, seed=55)
     assert errors.get_bpm_alignment(line)['bpm_q']['shift_y'] == pytest.approx(.000008)
     path = tmp_path / 'mechanical_additions.json'
     line.to_json(path)
     line = xt.load(path, with_progress=False)
     assert errors.get_bpm_alignment(line)['bpm_q']['rot_s_rad'] == pytest.approx(.000909)
-    for switch in (*STATIC_ERROR_FAMILY_SWITCHES, 'on_error_girder'):
+    for switch in (*static_error_family_switches, 'on_error_girder'):
         line[switch] = 0.
     assert errors.get_bpm_alignment(line)['bpm_q']['shift_x'] == pytest.approx(.0002)
     assert errors.get_bpm_alignment(line)['bpm_q']['rot_s_rad'] == 0.
@@ -482,7 +482,7 @@ def test_added_parent_errors_track_like_the_known_sum_after_slicing(mode, tmp_pa
     line.to_json(path)
     line = xt.load(path, with_progress=False)
     add_fields(line, [field_rule(1, False, .1), field_rule(2, True, .002, 'absolute')], 'field_only')
-    errors.install_errors(line, mechanical_recipe(MAGNET_MISALIGNMENT_ERRORS=[dict(
+    errors.install_errors(line, mechanical_recipe(magnet_misalignment_errors=[dict(
         elements=['m'], axes=dict(shift_x=dict(systematic=.00001)))]), {})
     line['on_error_field'] = line['on_error_alignment'] = 1.
     first_particle = reference.build_particles(x=[.001, -.002], y=[-.001, .003])
@@ -522,11 +522,11 @@ def test_later_model_information_uses_original_components_not_added_errors(mixed
 
 def test_later_category_selection_preserves_the_earlier_control_scope():
     line = xt.Line(elements={'m': xt.Quadrupole(length=1., k1=.3)})
-    definition = mechanical_recipe(MAGNET_MISALIGNMENT_ERRORS=[dict(
+    definition = mechanical_recipe(magnet_misalignment_errors=[dict(
         elements=['m'], axes=dict(shift_x=dict(systematic=.0001)))])
     errors.install_errors(line, definition, {})
     line['on_error_alignment'] = 1.
-    definition['MAGNET_MISALIGNMENT_ERRORS'][0]['axes']['shift_x']['systematic'] = .00002
+    definition['magnet_misalignment_errors'][0]['axes']['shift_x']['systematic'] = .00002
     mapping = {'Q': [dict(circuit=None, region=None, category='arc_quadrupole', elements=['m'])]}
     errors.install_errors(line, definition, mapping)
     assert line['m'].shift_x == pytest.approx(.00012)
@@ -542,7 +542,7 @@ def test_adding_misalignment_preserves_a_partial_field_setting():
     assert line.get_table(attr=True)['k1l', 'm'] == pytest.approx(.3)
 
     line['on_error_field'] = .25
-    recipe = mechanical_recipe(MAGNET_MISALIGNMENT_ERRORS=[dict(
+    recipe = mechanical_recipe(magnet_misalignment_errors=[dict(
         elements=['m'], axes=dict(shift_x=dict(systematic=20e-6)))])
     errors.install_errors(line, recipe, {})
     assert line['on_error_field'] == .25
@@ -560,10 +560,10 @@ def test_adding_misalignment_preserves_a_partial_field_setting():
 def test_overlapping_field_definitions_add_with_independent_conventions(model_input, magnets_by_family):
     line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
-    definitions['FIELD_ERRORS'].append(dict(
+    definitions['field_errors'].append(dict(
         families=['QF2A'], error_category='relative', units='native', reference='live',
         harmonics=dict(k2=dict(systematic=.01, random_sigma=0.)), name='relative_extra'))
-    definitions['FIELD_ERRORS'].append(dict(
+    definitions['field_errors'].append(dict(
         magnet_categories=['arc_quadrupole'], family_pattern='^QF.*$',
         error_category='absolute', units='native',
         switch='on_error_absolute_extra',
@@ -587,7 +587,7 @@ def test_individual_field_addition_targets_one_independent_magnet(model_input, e
     mapping = mapping_for(line, model_input, families=families)
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     for index in (0, 1):
-        definitions['FIELD_ERRORS'].append(dict(
+        definitions['field_errors'].append(dict(
             elements=[f'qf2a.{index}'], error_category='absolute', units='native',
             harmonics=dict(k2=dict(systematic=.001 * index, random_sigma=.002)), name=f'piece_{index}'))
     sampled = errors.sample_errors(line, definitions, mapping)
@@ -606,7 +606,7 @@ def test_individual_field_addition_targets_one_independent_magnet(model_input, e
 def test_extra_misalignment_is_another_main_list_entry(model_input, magnets_by_family):
     line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
-    definitions['MAGNET_MISALIGNMENT_ERRORS'].append(dict(
+    definitions['magnet_misalignment_errors'].append(dict(
         name='individual_offset', elements=['qf2a.0'],
         axes=dict(shift_x=dict(systematic=20e-6, random_sigma=0.),
                   shift_y=dict(systematic=0., random_sigma=5e-6))))
@@ -639,10 +639,10 @@ def test_overlapping_list_entries_add_with_independent_draws(model_input, error_
     mapping = mapping_for(line, model_input, families=families)
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
     for index in (1, 2):
-        definitions['MAGNET_MISALIGNMENT_ERRORS'].append(dict(
+        definitions['magnet_misalignment_errors'].append(dict(
             name='same label', families=['QF2A'],
             axes=dict(shift_x=dict(systematic=index * 1e-6, random_sigma=index * 2e-6))))
-        definitions['FIELD_ERRORS'].append(dict(
+        definitions['field_errors'].append(dict(
             name='same label', families=['QF2A'], error_category='absolute',
             units='native', integrated=True,
             harmonics=dict(k2=dict(systematic=index * .001, random_sigma=index * .002))))

@@ -1,26 +1,74 @@
 # FCCeeOpticsAndDynamicsTuning
 
-Prepare the FCC-ee collider for optics and performance studies in Xsuite. The constructor supports the Z and top operating points of `LCC_108.4.0` for positrons, electrons or both beams.
+Use a prepared FCC-ee lattice in Xsuite or build one from the `LCC_108.4.0` model.
+Each operating point includes a positron ring (`p`), an electron ring (`e`) and a
+machine-parameter file for each beam.
+
+## Model definitions
+
+| Operating point | Energy per beam | Prepared lines and parameters | Offline metadata | Model definitions |
+| --- | ---: | --- | --- | --- |
+| Z | 45.6 GeV | [Z files](prepared_lattices/LCC_108.4.0/z/) | [Z report](prepared_lattices/LCC_108.4.0/z/fccee_lattice_metadata.html) | [Knobs](model_definitions/LCC_108.4.0/z/knobs/fccee_z_knobs.yaml) · [Errors](model_definitions/LCC_108.4.0/z/errors/fccee_z_errors.yaml) |
+| T | 182.5 GeV | [T files](prepared_lattices/LCC_108.4.0/t/) | [T report](prepared_lattices/LCC_108.4.0/t/fccee_lattice_metadata.html) | [Knobs](model_definitions/LCC_108.4.0/t/knobs/fccee_t_knobs.yaml) · [Errors](model_definitions/LCC_108.4.0/t/errors/fccee_t_errors.yaml) |
+
+Open the local HTML report in a browser and select the beam to inspect magnets, knobs and errors.
+
+## Python environment
+
+In an active Python environment, install the packages used by the constructor and study examples.
+
+```sh
+python -m pip install xsuite numpy scipy mpmath pandas pyyaml openpyxl
+```
+
+Run the examples from the repository root. See the [environment notes](PROJECT_CONTEXT.md#run-and-environment)
+for optional packages, interactive use and tests.
 
 ## Use a prepared lattice
 
-The [Z](prepared_lattices/LCC_108.4.0/z/) and [T](prepared_lattices/LCC_108.4.0/t/) folders each contain a lattice and a machine-parameter YAML for positrons (`p`) and electrons (`e`). From the repository root, load a line directly with Xtrack.
+Select the same mode and beam for both files. This example loads the Z positron line.
 
 ```python
-import xtrack as xt
+from pathlib import Path
 
-line = xt.load('prepared_lattices/LCC_108.4.0/z/prepared_lattice_p.json.gz')
+import xtrack as xt
+import yaml
+
+mode, beam = 'z', 'p'  # 'z' or 't', 'p' or 'e'
+folder = Path('prepared_lattices/LCC_108.4.0') / mode
+line = xt.load(folder / f'prepared_lattice_{beam}.json.gz')
+parameters = yaml.safe_load((folder / f'prepared_machine_parameters_{beam}.yaml').read_text())
+assert parameters['line_name'] == f'{mode}_{beam}'
+
+print(parameters['line_name'], parameters['beam_parameters']['bunch_length'] * 1e3, 'mm')
 ```
+
+**The saved lenses are off.** The four reference YAML files give the colliding bunch parameters
+at 100% beam–beam strength in `beam_parameters`. Use `matched_beam_parameters` for the state
+before the ramp. The [save and reload guide](PROJECT_CONTEXT.md#save-and-reload) explains the
+metadata and how to inspect the installed settings.
 
 ## Run the constructor
 
-Open [000_construct_lattice.py](lattice_preparation/000_construct_lattice.py) in VS Code and run its numbered cells in order. Use `lattice_preparation` as the Interactive Window working directory. To run the same file from the repository root with an Xsuite environment active, use
+**The default run replaces both beams’ reference files and the HTML report for the selected mode.**
+The default mode is Z. To keep the reference files, open
+[000_construct_lattice.py](lattice_preparation/000_construct_lattice.py) and set the output in cell 2.
+Use `output_file = 'study.json.gz'` for separate files or `output_file = None` to work in memory.
+
+In the same cell, select `mode = 'z'` or `'t'` and `beam_selection = 'p'`, `'e'` or `'both'`.
+In VS Code, start the Interactive Window in `lattice_preparation` and run the numbered cells in order.
+To run the whole script with its saved settings, use
 
 ```sh
 python lattice_preparation/000_construct_lattice.py
 ```
 
-In cell 2, choose `MODE = 'z'` or `'t'` and `BEAM = 'p'`, `'e'` or `'both'`. The default prepares both beams at Z. The constructor downloads missing ACC-model geometry and strengths. To use a local checkout or a saved line, set `LOCAL_MODEL` to its path.
+The constructor downloads missing ACC-model inputs and refreshes the circuit catalogues.
+Set `local_model` to the path of a local checkout or a saved line. See the
+[input guide](PROJECT_CONTEXT.md#model-definitions-and-versioning) for separate beam files and local catalogues.
+
+<details>
+<summary>Constructor steps by cell number</summary>
 
 | Cells | What they prepare |
 | --- | --- |
@@ -29,13 +77,15 @@ In cell 2, choose `MODE = 'z'` or `'t'` and `BEAM = 'p'`, `'e'` or `'both'`. The
 | 11–14 | Compensate radiation losses and apply tapering. Use each beam’s 6D optics for its tune, chromaticity and sideband targets. Calculate machine parameters before and after matching. |
 | 15–18 | Install and ramp the beam–beam lenses when collisions are enabled. Switch the lenses off for the final optics and save each requested beam. |
 
-## Model definitions
+</details>
 
-| Mode | Installation recipes |
-| --- | --- |
-| Z | [Knobs](model_definitions/LCC_108.4.0/z/knobs/fccee_z_knobs.yaml) · [Errors](model_definitions/LCC_108.4.0/z/errors/fccee_z_errors.yaml) |
-| T | [Knobs](model_definitions/LCC_108.4.0/t/knobs/fccee_t_knobs.yaml) · [Errors](model_definitions/LCC_108.4.0/t/errors/fccee_t_errors.yaml) |
+## Studies and references
 
-The default two-beam run replaces the local reference files for the selected mode. In cell 2, set `OUTPUT_FILE = 'study.json.gz'` to save a separate study or `OUTPUT_FILE = None` to work in memory.
-
-The [project guide](PROJECT_CONTEXT.md) describes the physics conventions, knob calibrations, error coverage and open questions. The [source record](PROJECT_HISTORY.md) identifies the inputs used for this implementation.
+- [Constructor workflow](PROJECT_CONTEXT.md#constructor-workflow) lists the 18 cells and the quantities to inspect.
+- Run the experimental [off-momentum injection](injection_tuning/000_injection.py) cells from
+  `injection_tuning`. The reference Z orbit fails the septum clearance check in cell 5.
+  For T, supply the incoming bunch parameters in cell 2.
+  Read the [study limitations](PROJECT_CONTEXT.md#off-momentum-injection) before interpreting tracking.
+- See [correction and performance studies](PROJECT_CONTEXT.md#correction-and-performance-studies) for the separate workflows.
+- The [project guide](PROJECT_CONTEXT.md) covers current physics conventions and validation.
+  The [decision and source record](PROJECT_HISTORY.md) contains the inputs and detailed comparisons.

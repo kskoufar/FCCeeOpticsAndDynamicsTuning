@@ -1,5 +1,5 @@
 # LCC_108.4.0 at T. {beam} selects p (positrons) or e (electrons).
-TUNE:
+tune:
   switch: on_tune_corr
   knobs:
     - knob_name: kqf2_tune_corr
@@ -9,7 +9,7 @@ TUNE:
       targets:
         - variables: kqd1.{beam}
 
-CHROMATICITY:  # One trim per sextupole family. Additive values are in m^-3.
+chromaticity:  # One trim per sextupole family. Additive values are in m^-3.
   switch: on_chromaticity_corr
   knobs:
     - knob_name: ksf1_chromaticity_corr
@@ -25,7 +25,7 @@ CHROMATICITY:  # One trim per sextupole family. Additive values are in m^-3.
       targets:
         - variables: ksd2.{beam}
 
-SECOND_ORDER_CHROMATICITY:  # Add a normal octupole trim [m^-4] to the selected quadrupoles.
+second_order_chromaticity:  # Add a normal octupole trim [m^-4] to the selected quadrupoles.
   switch: on_arc_octupole_corr
   knobs:
     - knob_name: dko_arc_f
@@ -35,7 +35,7 @@ SECOND_ORDER_CHROMATICITY:  # Add a normal octupole trim [m^-4] to the selected 
       targets:
         - elements_controlled_by: kqd1.{beam}
 
-ORBIT:  # One steering trim [rad] per existing corrector on the selected line.
+orbit:  # One steering trim [rad] per existing corrector on the selected line.
   switch: on_orbit_corr
   knobs:
     - knob_name: orbit_corr_<element>_x
@@ -47,14 +47,14 @@ ORBIT:  # One steering trim [rad] per existing corrector on the selected line.
         - elements: 'vcor_*'
           field: ksl[0]  # A positive vertical kick adds to ksl[0].
 
-OPTICS:  # Add a normal quadrupole trim to k1 [m^-2] at each selected magnet.
+optics:  # Add a normal quadrupole trim to k1 [m^-2] at each selected magnet.
   switch: on_optics_corr
   knobs:
     - knob_name: dk1_corr_optics_<element>
       targets:
         - element_type: Quadrupole
 
-COUPLING:  # Add an integrated skew-quadrupole trim [m^-1] at each sextupole.
+coupling:  # Add an integrated skew-quadrupole trim [m^-1] at each sextupole.
   switch: on_coupling_corr
   knobs:
     - knob_name: dk1sl_coupling_<element>
@@ -63,7 +63,7 @@ COUPLING:  # Add an integrated skew-quadrupole trim [m^-1] at each sextupole.
 
 # IP vertical dispersion. Each signed pair shares one weight [m^-2].
 # p and e give the magnets and fitted weights in the selected beam’s tracking order.
-IP_DY:
+ip_dy:
   switch: on_ip_dy_corr
   knobs:
     p:
@@ -301,7 +301,7 @@ IP_DY:
               value: 0.00989101315457
 
 # IP vertical dispersion slope at fixed dy. Each signed pair shares one weight [m^-1] per unit dpy.
-IP_DPY:
+ip_dpy:
   switch: on_ip_dpy_corr
   knobs:
     p:
@@ -543,7 +543,7 @@ IP_DPY:
 # The fits hold f1010 at its starting value and target closure of both terms at the downstream BPM.
 # Nominal 4D calibration at +/-1e-4. The model assumes independent skew trims on the quadrupoles.
 # Check cross-talk and closure at the command amplitude used for the study.
-IP_F1001:
+ip_f1001:
   switch: on_ip_f1001_corr
   knobs:
     p:
@@ -1156,9 +1156,9 @@ IP_F1001:
               name: ipj_f1001_im_weight_qf19_right
               value: -0.48718011226
 
-# IP_F1010 uses the same eight magnets as IP_F1001, with separate fitted weights for Re(f1010) and Im(f1010).
+# ip_f1010 uses the same eight magnets as ip_f1001, with separate fitted weights for Re(f1010) and Im(f1010).
 # Weights [m^-1] from a nominal 4D fit at +/-1e-4. Targets: fixed f1001 at the IP and closure at the exit.
-IP_F1010:
+ip_f1010:
   switch: on_ip_f1010_corr
   knobs:
     p:
@@ -1774,7 +1774,7 @@ IP_F1010:
 # Waist shifts. ax and ay request a dimensionless change in IP alpha at fixed minimum beta.
 # Integrated trim [m^-1] = value × command + quadratic_weight × command² (horizontal waist).
 # The two coefficients come from matching at +0.001 and -0.001 in 4D.
-IP_WAIST:
+ip_waist:
   switch: on_ip_waist_corr
   knobs:
     p:

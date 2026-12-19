@@ -13,14 +13,14 @@ from optics_tuning.workflows.correction_workflow import ideal_knob_settings
 from test_ip_dispersion import one_ip_recipe_and_line
 
 
-COMMANDS = ('ipa_dy_corr', 'ipa_dpy_corr', 'ipa_f1001_re_corr', 'ipa_f1001_im_corr')
+commands = ('ipa_dy_corr', 'ipa_dpy_corr', 'ipa_f1001_re_corr', 'ipa_f1001_im_corr')
 
 
 def ip_and_exit_values(line, recipe):
     """Read (dy, dpy, Re f1001, Im f1001) at IPA and at their respective bump exits."""
     tw = line.twiss(method='4d', chrom=False, coupling_edw_teng=True)
-    end_d = ip_entry(recipe['IP_DY'], 'ipa')['exit']
-    end_f = ip_entry(recipe['IP_F1001'], 'ipa')['exit']
+    end_d = ip_entry(recipe['ip_dy'], 'ipa')['exit']
+    end_f = ip_entry(recipe['ip_f1001'], 'ipa')['exit']
     ip_f, exit_f = tw['f1001', 'ipa'], tw['f1001', end_f]
     ip = (tw['dy', 'ipa'], tw['dpy', 'ipa'], ip_f.real, ip_f.imag)
     exits = (tw['dy', end_d], tw['dpy', end_d], exit_f.real, exit_f.imag)
@@ -48,9 +48,9 @@ def trim_strengths(line):
 ])
 def test_ip_matchers_follow_study_twiss_method(monkeypatch, radiation, line_method, override, expected):
     recipe, line = one_ip_recipe_and_line()
-    coupling = ip_recipe()['IP_F1001']
+    coupling = ip_recipe()['ip_f1001']
     coupling['knobs'] = [k for k in coupling['knobs'] if k['match_at'] == 'ipa']
-    recipe['IP_F1001'] = coupling
+    recipe['ip_f1001'] = coupling
     coupling = ip_entry(coupling, 'ipa', 'real')
     line.append(coupling['exit'], xt.Marker())
     for trim in coupling['targets']:
@@ -76,7 +76,7 @@ def test_ip_matchers_follow_study_twiss_method(monkeypatch, radiation, line_meth
     monkeypatch.setattr(xt.Line, 'match', first_match)
     options = {'method': override} if override else {}
     for matcher, settings in [(knobs.match_ip_knobs, recipe),
-                              (knobs.match_ip_f1001_imag_knob, {'IP_F1001': recipe['IP_F1001']}),
+                              (knobs.match_ip_f1001_imag_knob, {'ip_f1001': recipe['ip_f1001']}),
                               (knobs.match_ip_f1001_real_knob, recipe)]:
         with pytest.raises(RuntimeError, match='reached first calibration fit'):
             matcher(line, settings, ip='ipa', **options)
@@ -86,14 +86,14 @@ def test_ip_matchers_follow_study_twiss_method(monkeypatch, radiation, line_meth
 
 def test_group_switch_scales_all_its_ip_commands():
     line, recipe = native_line(), ip_recipe()
-    groups = ('IP_DY', 'IP_DPY', 'IP_F1001')
+    groups = ('ip_dy', 'ip_dpy', 'ip_f1001')
     definitions = {group: recipe[group] for group in groups}
     knobs.install_lattice_knobs(line, definitions)
     switches = {group: recipe[group]['switch'] for group in groups}
     assert all(line[switch] == 0. for switch in switches.values())
-    assert all('on_' + command not in line.vars for command in COMMANDS)
+    assert all('on_' + command not in line.vars for command in commands)
     baseline = trim_strengths(line)
-    line.set(dict(zip(COMMANDS, (8e-5, -4e-5, 6e-5, -2e-5))))
+    line.set(dict(zip(commands, (8e-5, -4e-5, 6e-5, -2e-5))))
     assert np.array_equal(trim_strengths(line), baseline)
 
     for group, switch in switches.items():
@@ -141,13 +141,13 @@ def test_seeded_ip_targets_and_rerun(tmp_path, monkeypatch):
         knobs.match_ip_knobs(line, recipe, ip='ipa', amplitude=amplitude)
 
     assert 'on_ipa_joint_corr' not in line.vars
-    assert all(line[name] == line[gate(line, name)] == 0. for name in COMMANDS)
+    assert all(line[name] == line[gate(line, name)] == 0. for name in commands)
     assert trim_strengths(line) == pytest.approx(uncorrected, abs=1e-14)
-    line.set({gate(line, name): 1. for name in COMMANDS})
+    line.set({gate(line, name): 1. for name in commands})
     assert trim_strengths(line) == pytest.approx(uncorrected, abs=1e-14)
     zero = (0., 0., 0., 0.)
-    assert len(matched_fields) == 2 * len(COMMANDS)
-    for i, name in enumerate(COMMANDS):
+    assert len(matched_fields) == 2 * len(commands)
+    for i, name in enumerate(commands):
         plus, minus = matched_fields[i, 1], matched_fields[i, -1]
         line[name] = amplitude
         assert trim_strengths(line) - uncorrected == pytest.approx((plus - minus) / 2, abs=1e-12)
@@ -159,24 +159,24 @@ def test_seeded_ip_targets_and_rerun(tmp_path, monkeypatch):
     targets = [zero, (2e-6, -3.5e-6, 1.5e-6, -3e-6),
                (-2e-6, 3.5e-6, -1.5e-6, 3e-6)]
     for target in targets:
-        line.set(dict(zip(COMMANDS, target)))
+        line.set(dict(zip(commands, target)))
         actual, closed = ip_and_exit_values(line, recipe)
         assert actual == pytest.approx(np.add(seeded, target), abs=1e-8)
         assert closed == pytest.approx(exits, abs=1e-8)
 
     # Individual installers and a save/reload must retain the active calibration.
     before = trim_strengths(line)
-    knobs.install_ip_dy_knob(line, recipe['IP_DY'], ip='ipa')
-    knobs.install_ip_dpy_knob(line, recipe['IP_DPY'], ip='ipa')
-    knobs.install_ip_f1001_knobs(line, recipe['IP_F1001'], ip='ipa')
+    knobs.install_ip_dy_knob(line, recipe['ip_dy'], ip='ipa')
+    knobs.install_ip_dpy_knob(line, recipe['ip_dpy'], ip='ipa')
+    knobs.install_ip_f1001_knobs(line, recipe['ip_f1001'], ip='ipa')
     assert trim_strengths(line) == pytest.approx(before, abs=1e-14)
     path = tmp_path / 'prepared.json'
     line.to_json(path)
     line = xt.load(path, with_progress=False)
     assert trim_strengths(line) == pytest.approx(before, abs=1e-14)
     ideal = ideal_knob_settings(line)
-    assert all(ideal[gate(line, name)] == 0. for name in COMMANDS)
-    line.set({gate(line, name): 0. for name in COMMANDS})
+    assert all(ideal[gate(line, name)] == 0. for name in commands)
+    line.set({gate(line, name): 0. for name in commands})
     before, closed = ip_and_exit_values(line, recipe)
     assert before == pytest.approx(seeded, abs=1e-10)
     assert closed == pytest.approx(exits, abs=1e-10)
@@ -186,16 +186,16 @@ def test_seeded_ip_targets_and_rerun(tmp_path, monkeypatch):
     line['arc_skew_error'], line['local_skew_error'] = 1.1e-6, -3e-8
     second_seed, second_exits = ip_and_exit_values(line, recipe)
     assert max(abs(a - b) for a, b in zip(seeded, second_seed)) > 1e-5
-    line.set(dict.fromkeys(COMMANDS, 0.))
+    line.set(dict.fromkeys(commands, 0.))
     knobs.match_ip_knobs(line, recipe, ip='ipa', amplitude=amplitude)
-    assert all(line[gate(line, name)] == 0. for name in COMMANDS)
-    line.set({gate(line, name): 1. for name in COMMANDS})
+    assert all(line[gate(line, name)] == 0. for name in commands)
+    line.set({gate(line, name): 1. for name in commands})
     corrected, closed = ip_and_exit_values(line, recipe)
     assert corrected == pytest.approx(second_seed, abs=1e-10)
     assert closed == pytest.approx(second_exits, abs=1e-8)
 
     # A failed fit must leave the operating commands and trim strengths intact.
-    line.set(dict(zip(COMMANDS, targets[-1])))
+    line.set(dict(zip(commands, targets[-1])))
     before = trim_strengths(line)
 
     def fail_match(*args, **kwargs):
@@ -205,19 +205,19 @@ def test_seeded_ip_targets_and_rerun(tmp_path, monkeypatch):
         patch.setattr(xt.Line, 'match', fail_match)
         with pytest.raises(RuntimeError, match='unreachable target'):
             knobs.match_ip_knobs(line, recipe, ip='ipa')
-    assert tuple(line[name] for name in COMMANDS) == targets[-1]
-    assert all(line[gate(line, name)] == 1. for name in COMMANDS)
+    assert tuple(line[name] for name in commands) == targets[-1]
+    assert all(line[gate(line, name)] == 1. for name in commands)
     assert trim_strengths(line) == pytest.approx(before, abs=1e-14)
-    line.set({gate(line, name): 0. for name in COMMANDS})
+    line.set({gate(line, name): 0. for name in commands})
     before, closed = ip_and_exit_values(line, recipe)
     assert before == pytest.approx(second_seed, abs=1e-10)
     assert closed == pytest.approx(second_exits, abs=1e-10)
 
     # An individual dispersion refit uses the four SDY/SFX pairs even after a joint match.
-    line.set(dict.fromkeys(COMMANDS, 0.))
+    line.set(dict.fromkeys(commands, 0.))
     before, exits = ip_and_exit_values(line, recipe)
     slope = knobs.match_ip_dpy_knob(line, recipe, ip='ipa')['ipa']
-    assert set(slope['weights']) == {p['weight']['name'] for p in ip_entry(recipe['IP_DPY'], 'ipa')['targets']}
+    assert set(slope['weights']) == {p['weight']['name'] for p in ip_entry(recipe['ip_dpy'], 'ipa')['targets']}
     coupled_strengths = trim_strengths(line)[2:]
     assert line['on_ip_dpy_corr'] == 0.
     line['on_ip_dpy_corr'] = 1.
@@ -265,7 +265,7 @@ def test_refitting_a_saved_joint_layout_only_switches_off_the_selected_ip(monkey
     ipd_magnet = next(iter(ipd_trim['elements']))
     active = line[ipd_magnet].ksl[1]
     assert abs(active) == pytest.approx(2e-8)
-    shared = {gate(line, command) for command in COMMANDS}
+    shared = {gate(line, command) for command in commands}
     line.set(dict.fromkeys(shared, 1.))
     ipd_when_enabled = line[ipd_magnet].ksl[1]
     line.set(dict.fromkeys(shared, 0.))
@@ -283,7 +283,7 @@ def test_refitting_a_saved_joint_layout_only_switches_off_the_selected_ip(monkey
 
     knobs.match_ip_knobs(line, recipe, ip='ipa')
     assert line['ip_corr'] == 1.
-    assert all(line[gate(line, command)] == 0. for command in COMMANDS)
+    assert all(line[gate(line, command)] == 0. for command in commands)
     assert line[ipd_magnet].ksl[1] == pytest.approx(active, abs=1e-14)
     line.set(dict.fromkeys(shared, 1.))
     assert trim_strengths(line) == pytest.approx(np.zeros(4), abs=1e-14)
@@ -296,12 +296,12 @@ def test_individual_f1001_calibration_with_paired_dispersion_active(monkeypatch)
     line.ref['sdy1l.12.p'].ksl[1] += 2e-8
     knobs.match_ip_dy_knob(line, recipe, ip='ipa')
     knobs.match_ip_dpy_knob(line, recipe, ip='ipa')
-    knobs.install_ip_f1001_knobs(line, recipe['IP_F1001'], ip='ipa')
-    line.set(dict(zip(COMMANDS, (14e-6, -23e-6, 31e-6, -17e-6))))
-    line.set({gate(line, command): 1. for command in COMMANDS})
+    knobs.install_ip_f1001_knobs(line, recipe['ip_f1001'], ip='ipa')
+    line.set(dict(zip(commands, (14e-6, -23e-6, 31e-6, -17e-6))))
+    line.set({gate(line, command): 1. for command in commands})
 
-    entries = (ip_entry(recipe['IP_DY'], 'ipa'), ip_entry(recipe['IP_DPY'], 'ipa'),
-               ip_entry(recipe['IP_F1001'], 'ipa', 'real'), ip_entry(recipe['IP_F1001'], 'ipa', 'imag'))
+    entries = (ip_entry(recipe['ip_dy'], 'ipa'), ip_entry(recipe['ip_dpy'], 'ipa'),
+               ip_entry(recipe['ip_f1001'], 'ipa', 'real'), ip_entry(recipe['ip_f1001'], 'ipa', 'imag'))
     known_weights = [[w['weight']['name'] for w in entry['targets']] for entry in entries]
     quantities = ('dy', 'dpy', 'f1001.real', 'f1001.imag')
     targets = []
@@ -315,14 +315,14 @@ def test_individual_f1001_calibration_with_paired_dispersion_active(monkeypatch)
     monkeypatch.setattr(xt.Line, 'match', record_targets)
     amplitude = 25e-6
     for index, match in enumerate((knobs.match_ip_f1001_real_knob, knobs.match_ip_f1001_imag_knob), start=2):
-        command = COMMANDS[index]
+        command = commands[index]
         targets.clear()
         previous = line[command]
         line[command] = 0.
         reference, exits = ip_and_exit_values(line, recipe)
         without = trim_strengths(line)
         line[command] = previous
-        other_settings = {name: line[name] for name in COMMANDS if name != command}
+        other_settings = {name: line[name] for name in commands if name != command}
         other_weights = {name: line[name] for i, column in enumerate(known_weights)
                          if i != index for name in column}
         fitted = match(line, recipe, ip='ipa', amplitude=amplitude)

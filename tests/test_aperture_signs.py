@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from errors import aperture_sign, build_error_sign_mapping, print_error_sign_mapping
-from lattice_io import read_yaml
+from lattice_preparation.errors import aperture_sign, build_error_sign_mapping, print_error_sign_mapping
+from shared.paths import read_yaml
 
 
 @pytest.mark.parametrize('main_order,kind,expected', [
@@ -150,21 +150,21 @@ def test_frozen_assignments_describe_complementary_beams_in_original_catalogue_r
     folder = Path(__file__).resolve().parents[1] / 'model_definitions/LCC_108.4.0/z'
     definitions = read_yaml(folder / 'circuits/fccee_z_magnet_bores.yaml')
     catalogue = read_yaml(folder / 'circuits/fccee_z_circuits_beam_1.yaml')
-    assert len(definitions['ARCS']) == 8
-    assert set(definitions['BEAM_APERTURES']) == {'z_p', 'z_e'}
-    assert definitions['BEAM_DIRECTIONS'] == {
+    assert len(definitions['arcs']) == 8
+    assert set(definitions['beam_apertures']) == {'z_p', 'z_e'}
+    assert definitions['beam_directions'] == {
         'z_p': 'clockwise', 'z_e': 'counterclockwise'}
-    apertures = definitions['BEAM_APERTURES']['z_p']
+    apertures = definitions['beam_apertures']['z_p']
     assert len(apertures) == 24
     assert set(apertures) <= set(catalogue['regions'])
-    assert set(definitions['ARCS']) <= set(apertures)
+    assert set(definitions['arcs']) <= set(apertures)
     assert apertures['DS1R'] == apertures['ARC12'] == apertures['DS2L'] == 2
     assert apertures['DS2R'] == apertures['ARC23'] == apertures['DS3L'] == 1
-    electron_apertures = definitions['BEAM_APERTURES']['z_e']
+    electron_apertures = definitions['beam_apertures']['z_e']
     assert set(electron_apertures) == set(apertures)
     assert all(electron_apertures[region] == 3 - aperture
                for region, aperture in apertures.items())
-    bounds = definitions['REGION_BOUNDARIES']
+    bounds = definitions['region_boundaries']
     assert set(bounds['z_p']) == set(bounds['z_e']) == set(apertures)
     assert bounds['z_p']['DS3R'] == ['end_straight_start_ds_ipd.p', 'end_ds_start_arc_ipd.p']
     assert bounds['z_e']['DS3R'] == ['end_arc_start_ds_ipd.e', 'end_ds_start_straight_ipd.e']

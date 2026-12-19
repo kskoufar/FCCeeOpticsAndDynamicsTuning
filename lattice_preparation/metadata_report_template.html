@@ -121,7 +121,7 @@
     </details>
   </div>
 </main>
-<script type="application/json" id="data">__BEAM_DATA__</script>
+<script type="application/json" id="data">__beam_data__</script>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -130,23 +130,23 @@ const descriptions = {
   __proto__: null,
   magnets_by_family: ["Magnet families", "Find a magnet by its family, circuit, region, category or element name. Open a row to see all elements in that group.", "families"],
   correction_knobs: ["Correction knobs", "Open a group to see the strength variables or magnets controlled by each knob. Search by knob or magnet name to narrow the table. Magnet lists are reconstructed for this report.", "groups"],
-  tuning_errors: ["Error settings and samples", "Open a magnet or BPM to see its errors at installation, even when switches are off. Alignment definitions refer to MAGNET_MISALIGNMENT_ERRORS in the input YAML. Field and BPM prescriptions refer to FIELD_ERRORS and BPM_READOUT_ERRORS. Field setting numbers refer to field_settings in the line. All indices start at 0.", "sections"],
+  tuning_errors: ["Error settings and samples", "Open a magnet or BPM to see its errors at installation, even when switches are off. Alignment definitions refer to magnet_misalignment_errors in the input YAML. Field and BPM prescriptions refer to field_errors and bpm_readout_errors. Field setting numbers refer to field_settings in the line. All indices start at 0.", "sections"],
   nominal_fields: ["Initial magnet strengths", "Look up the integrated main strength recorded for each magnet before field errors. A change to the live strength leaves this reference unchanged.", "magnets"]
 };
-const pageSize = 12;
+const page_size = 12;
 let current, group, metadata, payload, entries, matches, page;
 
-function element(tag, text, className) {
+function element(tag, text, class_name) {
   const node = document.createElement(tag);
   node.textContent = text;
-  if (className) node.className = className;
+  if (class_name) node.className = class_name;
   return node;
 }
 
 // Keep each circuit and knob group intact. Split large error tables at their original keys.
-function indexValue(path, value) {
-  const isObject = value !== null && typeof value === "object";
-  const keys = isObject ? Object.keys(value) : [];
+function index_value(path, value) {
+  const is_object = value !== null && typeof value === "object";
+  const keys = is_object ? Object.keys(value) : [];
   const [key, section] = path;
   const table = key !== "magnets_by_family" && key !== "correction_knobs";
   const split = keys.length && (path.length === 1 || (table && keys.length > 100) ||
@@ -154,21 +154,21 @@ function indexValue(path, value) {
       (key === "tuning_errors" && path.length === 2 && ["field_settings", "bpm_samples"].includes(section)));
   const json = split ? "" : JSON.stringify(value);
   if (split || (table && keys.length && json.length > 8000)) {
-    for (const name of keys) indexValue([...path, Array.isArray(value) ? Number(name) : name], value[name]);
+    for (const name of keys) index_value([...path, Array.isArray(value) ? Number(name) : name], value[name]);
     return;
   }
   const lookup = path.map(k => "[" + JSON.stringify(k) + "]").join("");
   const connections = key === "correction_knobs" ? current.connections[section] : null;
   const setting = key === "tuning_errors" && section === "field_settings" && path.length === 3
     ? "field_settings[" + path[2] + "] " + prescription(value) : "";
-  const bpmRule = key === "tuning_errors" && section === "bpm_samples" && value?.prescription_index != null
-    ? "BPM_READOUT_ERRORS[" + value.prescription_index + "]" : "";
-  const search = [lookup, json, connections, setting, bpmRule].join(" ").toLowerCase();
-  entries.push({key, section, path, lookup, value, connections, bpmRule, search});
+  const bpm_rule = key === "tuning_errors" && section === "bpm_samples" && value?.prescription_index != null
+    ? "bpm_readout_errors[" + value.prescription_index + "]" : "";
+  const search = [lookup, json, connections, setting, bpm_rule].join(" ").toLowerCase();
+  entries.push({key, section, path, lookup, value, connections, bpm_rule, search});
 }
 
 function prescription(setting) {
-  return setting.prescription_index == null ? "Direct input" : "FIELD_ERRORS[" + setting.prescription_index + "]";
+  return setting.prescription_index == null ? "Direct input" : "field_errors[" + setting.prescription_index + "]";
 }
 
 function preview(value) {
@@ -191,7 +191,7 @@ function preview(value) {
   return keys.length ? keys.slice(0, 5).join("  ·  ") + (keys.length > 5 ? " …" : "") : "Empty dictionary";
 }
 
-function showStrengthPairs(data, record) {
+function show_strength_pairs(data, record) {
   const variables = record.strength_variables ?? record.family_knobs;
   const names = record.knob_names ?? record.knobs;
   const mapping = record.knob_by_strength_variable ?? record.knob_by_family;
@@ -207,7 +207,7 @@ function showStrengthPairs(data, record) {
   data.append(table);
 }
 
-function showMagnets(data, connections) {
+function show_magnets(data, connections) {
   const query = $("search").value.trim().toLowerCase();
   const matches = connections.map(([knob, names]) => [knob, knob.toLowerCase().includes(query)
     ? names : names.filter(name => name.toLowerCase().includes(query))]).filter(([, names]) => names.length);
@@ -229,7 +229,7 @@ function showMagnets(data, connections) {
   data.append(box);
 }
 
-function showFieldErrors(data, fields) {
+function show_field_errors(data, fields) {
   const box = element("div", "", "fields");
   const table = document.createElement("table");
   table.createCaption().textContent = "Select a setting number to see its full record. Draw shows the sampled random coefficient rounded to six significant digits.";
@@ -265,7 +265,7 @@ function showFieldErrors(data, fields) {
         cell.colSpan = header.cells.length;
         const pre = document.createElement("pre");
         cell.append(element("code", "field_settings[" + draw.setting + "]", "path"), pre);
-        showValue(pre, setting);
+        show_value(pre, setting);
       };
     }
   }
@@ -275,7 +275,7 @@ function showFieldErrors(data, fields) {
   }
 }
 
-function showValue(pre, value) {
+function show_value(pre, value) {
   const json = JSON.stringify(value, null, 2);
   const query = $("search").value.trim().toLowerCase();
   const index = query ? json.toLowerCase().indexOf(query) : -1;
@@ -288,25 +288,25 @@ function showValue(pre, value) {
   pre.scrollTop = hit.getBoundingClientRect().top - pre.getBoundingClientRect().top - 60;
 }
 
-function showPage(n) {
+function show_page(n) {
   page = n;
-  const pages = Math.max(1, Math.ceil(matches.length / pageSize));
-  const start = n * pageSize;
+  const pages = Math.max(1, Math.ceil(matches.length / page_size));
+  const start = n * page_size;
   $("prev").disabled = !n;
   $("next").disabled = n + 1 >= pages;
   $("page").textContent = (n + 1) + " / " + pages;
   $("count").textContent = matches.length === 1 ? "1 record" : matches.length ?
-    (start + 1) + "–" + Math.min(start + pageSize, matches.length) + " of " + matches.length.toLocaleString() + " records" :
+    (start + 1) + "–" + Math.min(start + page_size, matches.length) + " of " + matches.length.toLocaleString() + " records" :
     "No matching entries. Try another search or select all dictionaries.";
   $("results").replaceChildren();
-  for (const item of matches.slice(start, start + pageSize)) {
+  for (const item of matches.slice(start, start + page_size)) {
     const row = document.createElement("details");
     const title = document.createElement("summary");
     const label = item.path.slice($("all").checked || item.path.length === 1 ? 0 : 1).join(" / ");
     let summary = preview(item.value);
     const counts = item.key === "tuning_errors" && item.section === "counts";
-    const errorKnobs = item.key === "tuning_errors" && item.section === "knobs";
-    if (errorKnobs) summary += "  ·  report only";
+    const error_knobs = item.key === "tuning_errors" && item.section === "knobs";
+    if (error_knobs) summary += "  ·  report only";
     if (counts && item.path.length === 2) {
       const total = Object.values(item.value).reduce((sum, n) => sum + n, 0);
       summary = total.toLocaleString() + (total === 1 ? " magnet" : " magnets") + "  ·  report only";
@@ -315,35 +315,35 @@ function showPage(n) {
       summary = item.connections.length.toLocaleString() + " knobs";
     if (item.key === "tuning_errors" && item.section === "installations" && item.value?.length === 1)
       summary = item.value[0].source + "  ·  seed " + item.value[0].seed;
-    if (item.bpmRule)
-      summary = [item.value.prescription_name, item.bpmRule].filter(Boolean).join("  ·  ");
+    if (item.bpm_rule)
+      summary = [item.value.prescription_name, item.bpm_rule].filter(Boolean).join("  ·  ");
     title.append(element("code", label), element("span", summary));
     const data = element("div", "", "data");
     if (counts)
       data.append(element("p", "Calculated from the magnet records. Each magnet counts once, even when several errors apply."));
-    if (errorKnobs) {
+    if (error_knobs) {
       const lookup = typeof item.value === "string" ? "line[" + JSON.stringify(item.value) + "]" : "errors.error_knob_names(line)";
       data.append(element("small", "The list is built from line variables. Read " +
           (typeof item.value === "string" ? "this switch" : "the list") + " in Python"),
           document.createElement("br"), element("code", lookup, "path"), document.createElement("br"));
     }
-    if (item.bpmRule)
+    if (item.bpm_rule)
       data.append(element("p", "Residual shifts are in metres and roll is in radians. Omitted systematic offsets are zero."));
     if (item.key === "correction_knobs" && ["tunes", "chromaticity"].includes(item.section))
-      showStrengthPairs(data, item.value);
+      show_strength_pairs(data, item.value);
     const pre = document.createElement("pre");
     row.ontoggle = () => {
       if (!row.open || pre.hasChildNodes()) return;
       if (item.key === "tuning_errors" && item.section === "magnets" && item.value?.field_errors)
-        showFieldErrors(data, item.value.field_errors);
+        show_field_errors(data, item.value.field_errors);
       if (item.connections?.length) {
         const magnets = document.createElement("div");
-        showMagnets(magnets, item.connections);
+        show_magnets(magnets, item.connections);
         data.prepend(magnets);
       }
-      showValue(pre, item.value);
+      show_value(pre, item.value);
     };
-    const saved = !counts && !errorKnobs && current.saved.includes(item.key);
+    const saved = !counts && !error_knobs && current.saved.includes(item.key);
     let lookup = (saved ? "line.metadata" : "metadata") + item.lookup;
     if (saved && item.key === "tuning_errors" && item.section === "bpm_alignment_variables")
       lookup = lookup.replace('line.metadata["tuning_errors"]["bpm_alignment_variables"]', "errors.get_bpm_alignment_variables(line)");
@@ -371,10 +371,10 @@ function filter() {
   const query = $("search").value.trim().toLowerCase();
   matches = entries.filter(item => (all || (item.key === group && (!section || item.section === section)))
       && item.search.includes(query));
-  showPage(0);
+  show_page(0);
 }
 
-function chooseGroup(key) {
+function choose_group(key) {
   group = key;
   for (const button of $("groups").children)
     button.setAttribute("aria-pressed", button.dataset.key === key);
@@ -389,7 +389,7 @@ function chooseGroup(key) {
   filter();
 }
 
-async function chooseBeam(beam) {
+async function choose_beam(beam) {
   current = beam;
   for (const [i, button] of Array.from($("beams").children).entries())
     button.setAttribute("aria-pressed", beams[i] === beam);
@@ -412,14 +412,14 @@ async function chooseBeam(beam) {
       $("files").append(element("strong", file.name), element("code", file.sha256));
     $("groups").replaceChildren();
     for (const [key, value] of Object.entries(metadata)) {
-      indexValue([key], value);
+      index_value([key], value);
       const count = value && typeof value === "object" ? Object.keys(value).length : 1;
       const label = descriptions[key]?.[2] || "entries";
       const button = document.createElement("button");
       button.dataset.key = key;
       button.append(element("code", key), element("strong", count.toLocaleString() + " " + label),
         beam.saved.includes(key) ? element("small", "JSON + HTML") : element("small", "HTML only", "omitted"));
-      button.onclick = () => chooseGroup(key);
+      button.onclick = () => choose_group(key);
       $("groups").append(button);
     }
     const keys = Object.keys(metadata);
@@ -427,7 +427,7 @@ async function chooseBeam(beam) {
       $("status").textContent = "This line has no metadata.";
       return;
     }
-    chooseGroup(keys.includes(group) ? group : keys[0]);
+    choose_group(keys.includes(group) ? group : keys[0]);
     $("status").hidden = true;
     $("viewer").hidden = false;
   } catch (error) {
@@ -444,14 +444,14 @@ $("download").onclick = () => {
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 };
 $("all").onchange = $("section").onchange = $("search").oninput = filter;
-$("prev").onclick = () => showPage(page - 1);
-$("next").onclick = () => showPage(page + 1);
+$("prev").onclick = () => show_page(page - 1);
+$("next").onclick = () => show_page(page + 1);
 for (const beam of beams) {
   const label = {p:"Positrons (e⁺)", e:"Electrons (e⁻)"}[beam.beam] || beam.line || "Selected line";
   const button = element("button", label);
-  button.onclick = () => chooseBeam(beam);
+  button.onclick = () => choose_beam(beam);
   $("beams").append(button);
 }
-chooseBeam(beams[0]);
+choose_beam(beams[0]);
 </script>
 </html>

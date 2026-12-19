@@ -15,7 +15,7 @@ def twiss(line):
 
 @pytest.mark.parametrize('selection', ['qd0al.*', {'qd0al.3': 1, 'qd0ar.0': -1}])
 def test_independent_coupling_weight_requires_one_exact_host(selection):
-    recipe = ip_recipe()['IP_F1001']
+    recipe = ip_recipe()['ip_f1001']
     entry = {part: ip_entry(recipe, 'ipa', part) for part in ('real', 'imag')}
     entry['real']['targets'][0]['elements'] = selection
     line = xt.Line(elements={'ipa': xt.Marker(), entry['real']['exit']: xt.Marker()})
@@ -26,7 +26,7 @@ def test_independent_coupling_weight_requires_one_exact_host(selection):
 
 def test_rematch_from_zero_preserves_operating_point(monkeypatch):
     line = native_line()
-    definitions = ip_recipe()['IP_F1001']
+    definitions = ip_recipe()['ip_f1001']
     definitions['knobs'] = [k for k in definitions['knobs'] if k['match_at'] == 'ipa']
     names = []
     for part in ('real', 'imag'):
@@ -49,7 +49,7 @@ def test_rematch_from_zero_preserves_operating_point(monkeypatch):
         return match(model, *args, **kwargs)
 
     monkeypatch.setattr(xt.Line, 'match', record_shift)
-    recipe = {'IP_F1001': definitions}
+    recipe = {'ip_f1001': definitions}
     amplitude = 2e-5
     real = knobs.match_ip_f1001_real_knob(line, recipe, ip='ipa', amplitude=amplitude)
     imag = knobs.match_ip_f1001_imag_knob(line, recipe, ip='ipa', amplitude=amplitude)
@@ -70,7 +70,7 @@ def test_rematch_from_zero_preserves_operating_point(monkeypatch):
 
 @pytest.mark.parametrize('first, second', [('real', 'imag'), ('imag', 'real')])
 def test_reinstall_preserves_fields_and_calibration(tmp_path, first, second):
-    recipe = ip_recipe()['IP_F1001']
+    recipe = ip_recipe()['ip_f1001']
     entry = {part: ip_entry(recipe, 'ipa', part) for part in ('real', 'imag')}
     initial = {'ipa': xt.Marker(), entry['real']['exit']: xt.Marker()}
     for w in entry['real']['targets']:
@@ -112,7 +112,7 @@ def test_reinstall_preserves_fields_and_calibration(tmp_path, first, second):
 
 @pytest.mark.parametrize('bad_entry', ['missing_component', 'unknown_component', 'duplicate', 'selector'])
 def test_invalid_component_or_target_fails_before_batch_installation(bad_entry):
-    recipe = ip_recipe()['IP_F1001']
+    recipe = ip_recipe()['ip_f1001']
     real = ip_entry(recipe, 'ipa', 'real')
     line = xt.Line(elements={'ipa': xt.Marker(), real['exit']: xt.Marker()})
     for target in real['targets']:
@@ -127,12 +127,12 @@ def test_invalid_component_or_target_fails_before_batch_installation(bad_entry):
     else:
         recipe['knobs'][1]['targets'] = [dict(variables='kq')]
     with pytest.raises(ValueError, match='component|duplicate|elements'):
-        knobs.install_knobs(line, {'IP_F1001': recipe})
+        knobs.install_knobs(line, {'ip_f1001': recipe})
     assert real['knob_name'] not in line.vars
 
 
 def test_reinstall_detects_a_detached_rdt_trim():
-    recipe = ip_recipe()['IP_F1001']
+    recipe = ip_recipe()['ip_f1001']
     knob = ip_entry(recipe, 'ipa', 'real')
     line = xt.Line(elements={'ipa': xt.Marker(), knob['exit']: xt.Marker()})
     for target in knob['targets']:

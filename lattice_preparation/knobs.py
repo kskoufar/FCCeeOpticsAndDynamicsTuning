@@ -17,19 +17,16 @@ from warnings import warn
 import xtrack as xt
 from xdeps.refs import AddExpr, BaseRef, MulExpr, NegExpr, SubExpr, TruedivExpr
 
-if __package__:
-    from .circuits_and_families import main_field
-else:
-    from circuits_and_families import main_field
+from .circuits_and_families import main_field
 
 
-SEXTUPOLE_FAMILY_KNOBS = ('ksf1', 'ksf2', 'ksd1', 'ksd2')
-ARC_QUADRUPOLE_KNOBS = ('kqf2', 'kqd1')
-KNOBS = ('dko_arc_f', 'dko_arc_d')
-SWITCH = 'on_arc_octupole_corr'
+sextupole_family_knobs = ('ksf1', 'ksf2', 'ksd1', 'ksd2')
+arc_quadrupole_knobs = ('kqf2', 'kqd1')
+arc_octupole_knobs = ('dko_arc_f', 'dko_arc_d')
+arc_octupole_switch = 'on_arc_octupole_corr'
 
 # An omitted argument uses the installer's built-in settings. A missing YAML section is None.
-_DEFAULT_DEFINITION = object()
+_default_definition = object()
 
 
 def _skip_section(section):
@@ -100,10 +97,10 @@ def install_knob(line, definition, *, switch=None, type='additive', check_only=F
 
 
 def install_custom_knobs(line, groups, *, check_only=False):
-    """Install the CUSTOM group, including its shared switch and target weights."""
-    group = None if groups is None else groups.get('CUSTOM')
+    """Install the custom group, including its shared switch and target weights."""
+    group = None if groups is None else groups.get('custom')
     if group is None:
-        return _skip_section('CUSTOM')
+        return _skip_section('custom')
     names = []
     for definition in _group_entries(group, 'targets'):
         names.extend(install_knob(line, definition, switch=group.get('switch'), check_only=check_only))
@@ -120,35 +117,39 @@ def install_correction_knobs(line, knob_definitions, *, tune_type='additive', ch
     beam = _beam_for_line(line)
 
     # Ring correction
-    install_second_order_chrom_knobs(line, knob_definitions.get('SECOND_ORDER_CHROMATICITY'), beam=beam)
-    install_orbit_knobs(line, knob_definitions.get('ORBIT'))
-    install_optics_knobs(line, knob_definitions.get('OPTICS'))
-    install_coupling_knobs(line, knob_definitions.get('COUPLING'))
+    second_order = knob_definitions.get('second_order_chromaticity')
+    # The retired family-list format used this lowercase key before the grouped recipe did.
+    if second_order and 'quadrupole_variables' in second_order:
+        second_order = None
+    install_second_order_chrom_knobs(line, second_order, beam=beam)
+    install_orbit_knobs(line, knob_definitions.get('orbit'))
+    install_optics_knobs(line, knob_definitions.get('optics'))
+    install_coupling_knobs(line, knob_definitions.get('coupling'))
 
     # IP dispersion and slope. Pass ip='ipd' to any IP installer to select only IPD.
-    install_ip_dy_knob(line, knob_definitions.get('IP_DY'))
-    install_ip_dpy_knob(line, knob_definitions.get('IP_DPY'))
+    install_ip_dy_knob(line, knob_definitions.get('ip_dy'))
+    install_ip_dpy_knob(line, knob_definitions.get('ip_dpy'))
 
     # IP coupling. Each YAML group defines both the real and imaginary knobs.
-    f1001_definition = knob_definitions.get('IP_F1001')
+    f1001_definition = knob_definitions.get('ip_f1001')
     install_ip_f1001_real_knob(line, f1001_definition)
     install_ip_f1001_imag_knob(line, f1001_definition)
 
-    f1010_definition = knob_definitions.get('IP_F1010')
+    f1010_definition = knob_definitions.get('ip_f1010')
     install_ip_f1010_real_knob(line, f1010_definition)
     install_ip_f1010_imag_knob(line, f1010_definition)
 
     # Horizontal and vertical waists
-    waist_definition = knob_definitions.get('IP_WAIST')
+    waist_definition = knob_definitions.get('ip_waist')
     install_ip_ax_knob(line, waist_definition)
     install_ip_ay_knob(line, waist_definition)
 
     # Tune and chromaticity
-    tune_knobs = install_tune_knobs(line, knob_definitions.get('TUNE'), type=tune_type, beam=beam)
+    tune_knobs = install_tune_knobs(line, knob_definitions.get('tune'), type=tune_type, beam=beam)
     chromaticity_knobs = install_chromaticity_knobs(
-        line, knob_definitions.get('CHROMATICITY'), type=chromaticity_type, beam=beam)
+        line, knob_definitions.get('chromaticity'), type=chromaticity_type, beam=beam)
 
-    if knob_definitions.get('CUSTOM') is not None:
+    if knob_definitions.get('custom') is not None:
         install_custom_knobs(line, knob_definitions)
 
     return tune_knobs, chromaticity_knobs
@@ -181,35 +182,35 @@ def _apply_strength_knob(line, target, name, mode, switch, coefficient):
 def _run_lattice_installers(line, groups, tune_type, chromaticity_type, *, beam, check_only):
     """Run only the requested sections, in lattice preparation order."""
     installers = {
-        'SECOND_ORDER_CHROMATICITY': (install_second_order_chrom_knobs,),
-        'ORBIT': (install_orbit_knobs,),
-        'OPTICS': (install_optics_knobs,),
-        'COUPLING': (install_coupling_knobs,),
-        'IP_DY': (install_ip_dy_knob,),
-        'IP_DPY': (install_ip_dpy_knob,),
-        'IP_F1001': (install_ip_f1001_knobs,),
-        'IP_F1010': (install_ip_f1010_knobs,),
-        'IP_WAIST': (install_ip_ax_knob, install_ip_ay_knob),
-        'TUNE': (install_tune_knobs,),
-        'CHROMATICITY': (install_chromaticity_knobs,),
+        'second_order_chromaticity': (install_second_order_chrom_knobs,),
+        'orbit': (install_orbit_knobs,),
+        'optics': (install_optics_knobs,),
+        'coupling': (install_coupling_knobs,),
+        'ip_dy': (install_ip_dy_knob,),
+        'ip_dpy': (install_ip_dpy_knob,),
+        'ip_f1001': (install_ip_f1001_knobs,),
+        'ip_f1010': (install_ip_f1010_knobs,),
+        'ip_waist': (install_ip_ax_knob, install_ip_ay_knob),
+        'tune': (install_tune_knobs,),
+        'chromaticity': (install_chromaticity_knobs,),
     }
     if check_only:
-        unknown = groups.keys() - installers.keys() - {'CUSTOM'}
+        unknown = groups.keys() - installers.keys() - {'custom'}
         if unknown:
             raise ValueError(f'Unknown knob group: {", ".join(sorted(unknown))}')
 
     installed = {}
-    options = {'SECOND_ORDER_CHROMATICITY': dict(beam=beam),
-               'TUNE': dict(type=tune_type, beam=beam),
-               'CHROMATICITY': dict(type=chromaticity_type, beam=beam)}
+    options = {'second_order_chromaticity': dict(beam=beam),
+               'tune': dict(type=tune_type, beam=beam),
+               'chromaticity': dict(type=chromaticity_type, beam=beam)}
     for section, functions in installers.items():
         definition = groups.get(section)
         if definition is None:
             continue
         for install in functions:
             names = install(line, definition, check_only=check_only, **options.get(section, {}))
-            installed.setdefault(section.lower(), []).extend(names)
-    if groups.get('CUSTOM') is not None:
+            installed.setdefault(section, []).extend(names)
+    if groups.get('custom') is not None:
         installed['custom'] = install_custom_knobs(line, groups, check_only=check_only)
     return installed
 
@@ -218,7 +219,7 @@ def check_lattice_knobs(line, definitions, *, tune_type='additive', chromaticity
     """Check all supplied groups before batch installation and return the selected groups."""
     definitions = definitions or {}
     groups = {name: block for name, block in definitions.items() if block is not None}
-    for section in ('IP_DY', 'IP_DPY', 'IP_F1001', 'IP_F1010', 'IP_WAIST'):
+    for section in ('ip_dy', 'ip_dpy', 'ip_f1001', 'ip_f1010', 'ip_waist'):
         if section in groups:
             groups[section] = _ip_group_for_line(line, groups[section])
     requested = _run_lattice_installers(line, groups, tune_type, chromaticity_type, beam=beam, check_only=True)
@@ -232,7 +233,7 @@ def check_lattice_knobs(line, definitions, *, tune_type='additive', chromaticity
             weights = {target['weight']['name'] for target in command.get('targets', ())
                        if 'weight' in target}
             names.extend(weights)
-            if section == 'IP_WAIST' and command['component'] == 'ax':
+            if section == 'ip_waist' and command['component'] == 'ax':
                 names.extend(w + '_quadratic' for w in weights)
     duplicates = [name for name, count in Counter(names).items() if count > 1 or name in switches]
     if duplicates:
@@ -240,7 +241,7 @@ def check_lattice_knobs(line, definitions, *, tune_type='additive', chromaticity
     return groups
 
 
-_LEGACY_STRENGTH_KEYS = {
+_legacy_strength_keys = {
     'family_knobs': 'strength_variables',
     'knobs': 'knob_names',
     'type': 'operation',
@@ -253,7 +254,7 @@ _LEGACY_STRENGTH_KEYS = {
 
 def strength_knob_record(record):
     """Read a tune or chromaticity record using the current keys, including on older lines."""
-    return {_LEGACY_STRENGTH_KEYS.get(key, key): value
+    return {_legacy_strength_keys.get(key, key): value
             for key, value in record.items() if key != 'role'}
 
 
@@ -924,7 +925,7 @@ def _orbit_knobs_by_plane(planes, entries, new_correctors):
     return correctors
 
 
-def install_orbit_knobs(line, definition=_DEFAULT_DEFINITION, *, at_all_quads=False, check_only=False):
+def install_orbit_knobs(line, definition=_default_definition, *, at_all_quads=False, check_only=False):
     """Install zero-valued orbit trims and record correctors by plane.
 
     The corrector_h and corrector_v prototypes identify the kick plane.
@@ -934,8 +935,8 @@ def install_orbit_knobs(line, definition=_DEFAULT_DEFINITION, *, at_all_quads=Fa
     The trims represent kicks in radians: -knl[0] for x and +ksl[0] for y.
     """
     if definition is None:
-        return _skip_section('ORBIT')
-    if definition is _DEFAULT_DEFINITION:
+        return _skip_section('orbit')
+    if definition is _default_definition:
         definition = dict(switch='on_orbit_corr', knobs=[
             dict(knob_name='orbit_corr_<element>_x', targets=[dict(elements='hcor_*', field='knl[0]')]),
             dict(knob_name='orbit_corr_<element>_y', targets=[dict(elements='vcor_*', field='ksl[0]')])])
@@ -1004,7 +1005,7 @@ def install_orbit_knobs(line, definition=_DEFAULT_DEFINITION, *, at_all_quads=Fa
 def _install_magnet_knobs(line, definition, group, check_only):
     """Install one local k1 trim per selected quadrupole or one ksl[1] trim per selected sextupole."""
     if definition is None:
-        return _skip_section(group.upper())
+        return _skip_section(group)
     if group == 'optics':
         kind, field, units = 'Quadrupole', 'k1', 'm^-2'
         prefix = ('dk1_corr_optics_', 'dk1_corr_optimics_')
@@ -1068,17 +1069,17 @@ def _install_magnet_knobs(line, definition, group, check_only):
     return names
 
 
-def install_optics_knobs(line, definition=_DEFAULT_DEFINITION, *, check_only=False):
+def install_optics_knobs(line, definition=_default_definition, *, check_only=False):
     """Add a local quadrupole gradient [m^-2] to k1 for each selected quadrupole."""
-    if definition is _DEFAULT_DEFINITION:
+    if definition is _default_definition:
         definition = dict(switch='on_optics_corr', knobs=[
             dict(knob_name='dk1_corr_optics_<element>', targets=[dict(element_type='Quadrupole')])])
     return _install_magnet_knobs(line, definition, 'optics', check_only)
 
 
-def install_coupling_knobs(line, definition=_DEFAULT_DEFINITION, *, check_only=False):
+def install_coupling_knobs(line, definition=_default_definition, *, check_only=False):
     """Add an integrated skew-quadrupole strength [m^-1] to ksl[1] on each selected sextupole."""
-    if definition is _DEFAULT_DEFINITION:
+    if definition is _default_definition:
         definition = dict(switch='on_coupling_corr', knobs=[
             dict(knob_name='dk1sl_coupling_<element>', targets=[dict(element_type='Sextupole')])])
     return _install_magnet_knobs(line, definition, 'coupling', check_only)
@@ -1347,17 +1348,17 @@ def _connect_skew_probe(model, name, elements):
 # IP dispersion (dy and dpy)
 
 def install_ip_dy_knob(line, definitions, *, ip=None, check_only=False):
-    """Install the paired SDY/SFX dy knob from IP_DY, switched off. Omit ip for all listed IPs."""
+    """Install the paired SDY/SFX dy knob from ip_dy, switched off. Omit ip for all listed IPs."""
     if definitions is None:
-        return _skip_section('IP_DY')
+        return _skip_section('ip_dy')
     group = _ip_group_for_line(line, definitions)
     return _install_ip_controls(line, group, 'ip_vertical_dispersion', ip, (), check_only)
 
 
 def install_ip_dpy_knob(line, definitions, *, ip=None, check_only=False):
-    """Install the paired SDY/SFX slope knob from IP_DPY, switched off. Omit ip for all listed IPs."""
+    """Install the paired SDY/SFX slope knob from ip_dpy, switched off. Omit ip for all listed IPs."""
     if definitions is None:
-        return _skip_section('IP_DPY')
+        return _skip_section('ip_dpy')
     group = _ip_group_for_line(line, definitions)
     return _install_ip_controls(line, group, 'ip_vertical_dispersion_slope', ip, (), check_only)
 
@@ -1442,7 +1443,7 @@ def match_ip_dy_knob(line, definitions, *, ip=None, amplitude=1e-4, step=1e-7, m
     The fitted knob is left off. By default use the study's Twiss method, or 6D with
     radiation on and 4D with radiation off.
     """
-    return _match_ip_dispersion(line, definitions['IP_DY'], 'dy', 'ip_vertical_dispersion',
+    return _match_ip_dispersion(line, definitions['ip_dy'], 'dy', 'ip_vertical_dispersion',
                                 ip, amplitude, step, method)
 
 
@@ -1453,13 +1454,13 @@ def match_ip_dpy_knob(line, definitions, *, ip=None, amplitude=1e-4, step=1e-7, 
     The fitted knob is left off. By default use the study's Twiss method, or 6D with
     radiation on and 4D with radiation off.
     """
-    return _match_ip_dispersion(line, definitions['IP_DPY'], 'dpy', 'ip_vertical_dispersion_slope',
+    return _match_ip_dispersion(line, definitions['ip_dpy'], 'dpy', 'ip_vertical_dispersion_slope',
                                 ip, amplitude, step, method)
 
 
 # IP coupling (f1001 and f1010)
 
-RDT_COMPONENTS = ('f1001.real', 'f1001.imag', 'f1010.real', 'f1010.imag')
+rdt_components = ('f1001.real', 'f1001.imag', 'f1010.real', 'f1010.imag')
 
 
 def _ip_skew_field(line, magnet):
@@ -1476,18 +1477,18 @@ def _ip_skew_field(line, magnet):
 def _install_ip_rdt(line, definitions, resonance, components, *, ip, check_only):
     """Add the requested RDT commands to the integrated skew strengths [m^-1]."""
     if definitions is None:
-        return _skip_section('IP_' + resonance.upper())
+        return _skip_section('ip_' + resonance)
     group = _ip_group_for_line(line, definitions)
     return _install_ip_controls(line, group, 'ip_' + resonance, ip, components, check_only)
 
 
 def install_ip_f1001_real_knob(line, definitions, *, ip=None, check_only=False):
-    """Install the real f1001 knob at the selected IP or at every IP in IP_F1001."""
+    """Install the real f1001 knob at the selected IP or at every IP in ip_f1001."""
     return _install_ip_rdt(line, definitions, 'f1001', ('real',), ip=ip, check_only=check_only)
 
 
 def install_ip_f1001_imag_knob(line, definitions, *, ip=None, check_only=False):
-    """Install the imaginary f1001 knob at the selected IP or at every IP in IP_F1001."""
+    """Install the imaginary f1001 knob at the selected IP or at every IP in ip_f1001."""
     return _install_ip_rdt(line, definitions, 'f1001', ('imag',), ip=ip, check_only=check_only)
 
 
@@ -1507,7 +1508,7 @@ def install_ip_f1010_imag_knob(line, definitions, *, ip=None, check_only=False):
 
 
 def install_ip_f1010_knobs(line, definitions, *, ip=None, check_only=False):
-    """Install both sum-resonance knobs from IP_F1010."""
+    """Install both sum-resonance knobs from ip_f1010."""
     return _install_ip_rdt(line, definitions, 'f1010', ('real', 'imag'), ip=ip, check_only=check_only)
 
 
@@ -1532,12 +1533,12 @@ def _match_rdt_knob(line, definitions, quantity, *, ip, amplitude, step, method)
     if not all(isfinite(v) and v > 0 for v in (amplitude, step)):
         raise ValueError('amplitude and step must be finite and positive')
     resonance, component = quantity.split('.')
-    section = _ip_group_for_line(line, definitions['IP_' + resonance.upper()])
+    section = _ip_group_for_line(line, definitions['ip_' + resonance])
     entries = _ip_by_location(section, ip, component)
     if not entries:
         return {}
     # Earlier f1001 recipes with fewer trims also used the dispersion correctors when supplied.
-    if (resonance == 'f1001' and {'IP_DY', 'IP_DPY'} <= definitions.keys()
+    if (resonance == 'f1001' and {'ip_dy', 'ip_dpy'} <= definitions.keys()
             and any(len(entry['targets']) != 8 for entry in entries.values())):
         return _match_ip_setpoints(line, definitions, quantity, ip=ip, amplitude=amplitude, step=step, method=method)
 
@@ -1558,7 +1559,7 @@ def _match_rdt_knob(line, definitions, quantity, *, ip, amplitude, step, method)
         end = entry['exit']
         weight_names = list(probes[location])
         # Eight independent trims control both complex coupling terms at the IP and exit.
-        components = RDT_COMPONENTS if len(weight_names) == 8 else RDT_COMPONENTS[:2]
+        components = rdt_components if len(weight_names) == 8 else rdt_components[:2]
         minus = _coupling_shift_targets(reference, location, end, components, quantity, -amplitude)
         plus = _coupling_shift_targets(reference, location, end, components, quantity, amplitude)
         weights = _bipolar_weights(model, weight_names, minus, plus, amplitude, step, optics)
@@ -1597,9 +1598,9 @@ def match_ip_f1010_imag_knob(line, definitions, *, ip=None, amplitude=1e-4, step
 
 def _ip_trim_layout(line, definitions, ip):
     """Collect the physical trim groups, keeping the YAML weight names for each command."""
-    dy = _ip_by_location(definitions['IP_DY'], ip)[ip]
-    dpy = _ip_by_location(definitions['IP_DPY'], ip)[ip]
-    coupling = {part: _ip_by_location(definitions['IP_F1001'], ip, part)[ip] for part in ('real', 'imag')}
+    dy = _ip_by_location(definitions['ip_dy'], ip)[ip]
+    dpy = _ip_by_location(definitions['ip_dpy'], ip)[ip]
+    coupling = {part: _ip_by_location(definitions['ip_f1001'], ip, part)[ip] for part in ('real', 'imag')}
     if dy['exit'] != dpy['exit'] or coupling['real']['exit'] != coupling['imag']['exit']:
         raise ValueError(f'{ip}: both commands need a common exit for their respective bump')
     entries = {'dy': dy, 'dpy': dpy, 'f1001.real': coupling['real'], 'f1001.imag': coupling['imag']}
@@ -1636,9 +1637,9 @@ def _ip_trim_layout(line, definitions, ip):
 def _connect_ip_setpoints(line, definitions, layouts):
     """Connect any extra weights needed for each command to use all local trims."""
     for ip, layout in layouts.items():
-        install_ip_dy_knob(line, definitions['IP_DY'], ip=ip)
-        install_ip_dpy_knob(line, definitions['IP_DPY'], ip=ip)
-        install_ip_f1001_knobs(line, definitions['IP_F1001'], ip=ip)
+        install_ip_dy_knob(line, definitions['ip_dy'], ip=ip)
+        install_ip_dpy_knob(line, definitions['ip_dpy'], ip=ip)
+        install_ip_f1001_knobs(line, definitions['ip_f1001'], ip=ip)
         records = _knob_records(line)
         saved = records.setdefault('ip_setpoints', {})
         if ip in saved:
@@ -1699,11 +1700,11 @@ def _match_ip_setpoints(line, definitions, observable, *, ip, amplitude, step, m
     if not all(isfinite(v) and v > 0 for v in (step, amplitude)):
         raise ValueError('step and amplitude must be finite and positive')
     definitions = definitions.copy()
-    for section in ('IP_DY', 'IP_DPY', 'IP_F1001'):
+    for section in ('ip_dy', 'ip_dpy', 'ip_f1001'):
         definitions[section] = _ip_group_for_line(line, definitions[section])
-    ips = [ip] if ip is not None else list(_ip_by_location(definitions['IP_DY']))
-    if ip is None and any({k['match_at'] for k in definitions[g]['knobs']} != set(ips) for g in ('IP_DPY', 'IP_F1001')):
-        raise ValueError('The joint IP match needs IP_DY, IP_DPY and IP_F1001 at each requested IP')
+    ips = [ip] if ip is not None else list(_ip_by_location(definitions['ip_dy']))
+    if ip is None and any({k['match_at'] for k in definitions[g]['knobs']} != set(ips) for g in ('ip_dpy', 'ip_f1001')):
+        raise ValueError('The joint IP match needs ip_dy, ip_dpy and ip_f1001 at each requested IP')
     layouts = {location: _ip_trim_layout(line, definitions, location) for location in ips}
     if not layouts:
         return {}
@@ -1786,18 +1787,18 @@ def _quadratic_waist_weights(knob, layout):
 def _install_waist(line, definitions, plane, ip, check_only):
     """Connect eight independent integrated normal trims for one waist coordinate."""
     if definitions is None:
-        return _skip_section('IP_WAIST')
+        return _skip_section('ip_waist')
     group = _ip_group_for_line(line, definitions)
     return _install_ip_controls(line, group, 'ip_waist', ip, ('a' + plane,), check_only)
 
 
 def install_ip_ax_knob(line, definitions, *, ip=None, check_only=False):
-    """Install the horizontal waist knob for one or all IPs in IP_WAIST, switched off."""
+    """Install the horizontal waist knob for one or all IPs in ip_waist, switched off."""
     return _install_waist(line, definitions, 'x', ip, check_only)
 
 
 def install_ip_ay_knob(line, definitions, *, ip=None, check_only=False):
-    """Install the vertical waist knob for one or all IPs in IP_WAIST, switched off."""
+    """Install the vertical waist knob for one or all IPs in ip_waist, switched off."""
     return _install_waist(line, definitions, 'y', ip, check_only)
 
 
@@ -1870,7 +1871,7 @@ def match_ip_ax_knob(line, definitions, *, ip=None, amplitude=1e-3, step=2e-8, m
     The two fitted trims set the linear and quadratic weights in Δ(k1 L) = w1 u + w2 u²,
     where u is the requested alpha shift. Return both named weights for each magnet.
     """
-    return _match_waist(line, definitions['IP_WAIST'], 'x', ip, amplitude, step, method)
+    return _match_waist(line, definitions['ip_waist'], 'x', ip, amplitude, step, method)
 
 
 def match_ip_ay_knob(line, definitions, *, ip=None, amplitude=1e-3, step=2e-8, method=None):
@@ -1879,7 +1880,7 @@ def match_ip_ay_knob(line, definitions, *, ip=None, amplitude=1e-3, step=2e-8, m
     Hold IP alfx, both waist sizes and both exit envelopes on the active study optics.
     Each weight is a change in integrated normal strength [m^-1] per unit alpha.
     """
-    return _match_waist(line, definitions['IP_WAIST'], 'y', ip, amplitude, step, method)
+    return _match_waist(line, definitions['ip_waist'], 'y', ip, amplitude, step, method)
 
 
 # Tune and chromaticity knobs
@@ -2060,37 +2061,37 @@ def _install_family_knobs(line, definition, mode, check_only, *, group, units, b
     return names
 
 
-def install_tune_knobs(line, definition=_DEFAULT_DEFINITION, *, families=('kqf2', 'kqd1'),
+def install_tune_knobs(line, definition=_default_definition, *, families=('kqf2', 'kqd1'),
                        type='additive', beam=None, check_only=False):
     """Install additive or scale tune trims. Pass beam='p' or 'e' for targets containing {beam}."""
     if definition is None:
-        return _skip_section('TUNE')
-    if definition is _DEFAULT_DEFINITION:
+        return _skip_section('tune')
+    if definition is _default_definition:
         definition = _family_definition(families, 'tune')
     return _install_family_knobs(line, definition, type, check_only, group='tunes', units='m^-2', beam=beam)
 
 
-def install_chromaticity_knobs(line, definition=_DEFAULT_DEFINITION, *, families=SEXTUPOLE_FAMILY_KNOBS,
+def install_chromaticity_knobs(line, definition=_default_definition, *, families=sextupole_family_knobs,
                                type='additive', beam=None, check_only=False):
     """Install additive or scale sextupole trims. Pass beam='p' or 'e' for targets containing {beam}."""
     if definition is None:
-        return _skip_section('CHROMATICITY')
-    if definition is _DEFAULT_DEFINITION:
+        return _skip_section('chromaticity')
+    if definition is _default_definition:
         definition = _family_definition(families, 'chromaticity')
     return _install_family_knobs(line, definition, type, check_only, group='chromaticity', units='m^-3', beam=beam)
 
 
-def install_second_order_chrom_knobs(line, definition=_DEFAULT_DEFINITION, *, families=ARC_QUADRUPOLE_KNOBS,
-                                     knobs=KNOBS, switch=SWITCH, beam=None, check_only=False):
+def install_second_order_chrom_knobs(line, definition=_default_definition, *, families=arc_quadrupole_knobs,
+                                     knobs=arc_octupole_knobs, switch=arc_octupole_switch, beam=None, check_only=False):
     """Add missing independent k3 trims to quadrupoles controlled by the selected families.
 
     Each trim [m^-4] adds trim × quadrupole length to knl[3].
     An optional group switch multiplies this contribution. Pass beam='p' or 'e' for {beam} targets.
     """
     if definition is None:
-        return _skip_section('SECOND_ORDER_CHROMATICITY')
+        return _skip_section('second_order_chromaticity')
     circuits = line.metadata.get('correction_knobs', {})
-    if definition is _DEFAULT_DEFINITION:
+    if definition is _default_definition:
         definition = dict(switch=switch, knobs=[
             dict(knob_name=knob, targets=[dict(elements_controlled_by=family)])
             for family, knob in zip(families, knobs, strict=True)])

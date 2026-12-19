@@ -7,17 +7,17 @@ import numpy as np
 import xtrack as xt
 
 from lattice_preparation.knobs import strength_knob_record
-from optics_tuning.correction_optimizer import CorrectionOptimizer
+from optics_tuning.correction_optimizer import correction_optimizer
 
 
-DEFAULT_CHROMATICITY_CORR_SETTINGS = SimpleNamespace(
+default_chromaticity_corr_settings = SimpleNamespace(
     chromaticity_tol=0.1,
     response_step=1e-4,
     rcond=1e-8,
 )
 
 
-SEXTUPOLE_FAMILY_KNOBS = ('ksf1', 'ksf2', 'ksd1', 'ksd2')
+sextupole_family_knobs = ('ksf1', 'ksf2', 'ksd1', 'ksd2')
 
 
 def build_chromaticity_corr_optimizer(line, reference, *, settings=None, **twiss_kwargs):
@@ -27,7 +27,7 @@ def build_chromaticity_corr_optimizer(line, reference, *, settings=None, **twiss
     The workflow uses this correction during refinement, after increasing errors.
     """
     if settings is None:
-        settings = copy(DEFAULT_CHROMATICITY_CORR_SETTINGS)
+        settings = copy(default_chromaticity_corr_settings)
     twiss_kwargs.setdefault('delta_chrom', 2e-4)
     chromaticity_controls = strength_knob_record(line.metadata['correction_knobs']['chromaticity'])
     knobs = chromaticity_controls['knob_names']
@@ -41,7 +41,7 @@ def build_chromaticity_corr_optimizer(line, reference, *, settings=None, **twiss
     vary = []
     for knob in knobs:
         vary.append(xt.Vary(knob, step=settings.response_step))
-    optimizer = CorrectionOptimizer(
+    optimizer = correction_optimizer(
         line=line, reference_twiss=reference, settings=settings,
         method='4d', delta0=0., chrom=True, radiation_integrals=False,
         allow_twiss_failure=False,
@@ -65,7 +65,7 @@ def install_chromaticity_knobs(line):
     Append to the existing family expressions. All dependent sextupoles inherit
     the trims.
     """
-    families = SEXTUPOLE_FAMILY_KNOBS
+    families = sextupole_family_knobs
     knobs = [f'd{family}_chromaticity' for family in families]
     switch = 'on_chromaticity_corr'
     assert all(knob not in line.vars for knob in knobs), 'Chromaticity correction knobs already exist'

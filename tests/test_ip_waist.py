@@ -31,7 +31,7 @@ def outside_insertion(tw, entry):
 @pytest.mark.parametrize('beam,charge,right_at_ipd', [('p', 1, 1), ('e', -1, 3)])
 def test_108_ipd_waist_uses_selected_beam_and_adds_trims(mode, beam, charge, right_at_ipd, monkeypatch):
     recipe = lattice_io.read_yaml(lattice_io.local_definition_path('LCC_108.4.0', mode, 'knobs'))
-    group = recipe['IP_WAIST']
+    group = recipe['ip_waist']
     left = [f'{family}.{right_at_ipd - 1}.{beam}' for family in ('qf1dl', 'qf1bl', 'qf1al', 'qd0bl', 'qd0al')]
     right = [f'{family}.{right_at_ipd}.{beam}' for family in ('qd0ar', 'qd0br', 'qf1ar', 'qf1br', 'qf1dr')]
     hosts = left[1:] + right[:-1]
@@ -45,7 +45,7 @@ def test_108_ipd_waist_uses_selected_beam_and_adds_trims(mode, beam, charge, rig
         assert knobs.install_ip_ax_knob(line, group, ip='ipd') == ['ipd_ax_corr']
     assert knobs.install_ip_ay_knob(line, group, ip='ipd') == ['ipd_ay_corr']
     entries = [e for e in group['knobs'][beam] if e['match_at'] == 'ipd']
-    batch = {'IP_WAIST': {**group, 'knobs': {beam: entries}}}
+    batch = {'ip_waist': {**group, 'knobs': {beam: entries}}}
     controls = set(line.vars.keys())
     knobs.check_lattice_knobs(line, batch)
     assert set(line.vars.keys()) == controls
@@ -68,10 +68,10 @@ def test_108_ipd_waist_uses_selected_beam_and_adds_trims(mode, beam, charge, rig
 
 def test_nominal_waists_and_closure_at_all_four_ips():
     line, recipe = native_line(), ip_recipe()
-    section = recipe['IP_WAIST']
+    section = recipe['ip_waist']
     reference = twiss(line)
     assert set(ips(section)) == {'ipa', 'ipd', 'ipg', 'ipj'}
-    knobs.install_lattice_knobs(line, {'IP_WAIST': section})
+    knobs.install_lattice_knobs(line, {'ip_waist': section})
     switch = section['switch']
     assert line[switch] == 0.
     line[switch] = 1.
@@ -107,13 +107,13 @@ def test_nominal_waists_and_closure_at_all_four_ips():
 
 def test_individual_waist_shift_match_and_reinstall(tmp_path, monkeypatch):
     line, recipe = native_line(), ip_recipe()
-    section = recipe['IP_WAIST']
+    section = recipe['ip_waist']
     ip = 'ipa'  # The segment crosses the tracking origin.
     entry = ip_entry(section, ip, 'ax')
     ax, ay = entry['knob_name'], ip_entry(section, ip, 'ay')['knob_name']
     switch = section['switch']
     # A prepared line can have earlier corrections and no waist knobs. A failed fit must leave it intact.
-    knobs.install_ip_dy_knob(line, recipe['IP_DY'], ip=ip)
+    knobs.install_ip_dy_knob(line, recipe['ip_dy'], ip=ip)
     original_metadata = deepcopy(line.metadata)
     original_controls = set(line.vars.keys())
 

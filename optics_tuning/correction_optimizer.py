@@ -5,7 +5,7 @@ from functools import partial
 from xtrack.match import OptimizeLine
 
 
-class CorrectionOptimizer(OptimizeLine):
+class correction_optimizer(OptimizeLine):
     """An ordinary line optimizer with correction metrics and stopping goals.
 
     Builders supply ordinary functions from their correction modules. Each

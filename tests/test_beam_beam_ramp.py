@@ -8,8 +8,7 @@ import xfields as xf
 import xpart as xp
 import xtrack as xt
 
-import beam_beam
-import machine_parameters
+from lattice_preparation import beam_beam, machine_parameters
 from constructor_cells import run_cells, settings_namespace
 
 
@@ -26,21 +25,21 @@ def test_longitudinal_equilibrium_at_20_mrad_full_crossing_angle(length_factor, 
                           col_names=['name', 'betx', 'bety'])
     beam = dict(energy=45.6e9, bunch_population=2e11, beamstrahlung_factor=length_factor,
                 longitudinal_damping_time=1400., emittance_x=7e-10, emittance_y=1e-12, momentum_compaction=1.5e-5,
-                circumference=twiss.line_length, qs=twiss.qs, energy_spread_SR=.0004)
+                circumference=twiss.line_length, qs=twiss.qs, energy_spread_sr=.0004)
 
     result = beam_beam.compute_longitudinal_sigmas(twiss, beam, dict(half_xing_angle=-.010), ips)
-    # Reference values come from a scalar equilibrium solve summing I_0(2) and I_0(3) over the four IPs.
+    # Reference values come from a scalar equilibrium solve summing i_0(2) and i_0(3) over the four IPs.
     for side in ('w', 's'):
-        assert result[f'bunch_length_{side}_BS'] == pytest.approx(expected_length * length_factor, rel=1e-9)
-        assert result[f'energy_spread_{side}_BS'] == pytest.approx(expected_spread * length_factor, rel=1e-9)
-        assert result[f'bunch_length_{side}_SR'] == pytest.approx(.0028857337662, rel=1e-9)
-        assert result[f'energy_spread_{side}_SR'] == pytest.approx(.0004, rel=1e-9)
+        assert result[f'bunch_length_{side}_bs'] == pytest.approx(expected_length * length_factor, rel=1e-9)
+        assert result[f'energy_spread_{side}_bs'] == pytest.approx(expected_spread * length_factor, rel=1e-9)
+        assert result[f'bunch_length_{side}_sr'] == pytest.approx(.0028857337662, rel=1e-9)
+        assert result[f'energy_spread_{side}_sr'] == pytest.approx(.0004, rel=1e-9)
 
 
 @pytest.mark.parametrize('strength', [0., .55, 1.])
 def test_ramp_matches_cern_generator_at_effective_population(strength):
     population = 2e11
-    gen = machine_parameters.MachineAndBeamParametersGenerator()
+    gen = machine_parameters.machine_and_beam_parameters_generator()
     gen.beamstrahlung_model = 'nohg_nocw'
     gen.bunch_length_factor = 1.2
     gen.energy, gen.energy_loss_per_turn, gen.voltage = 45.6, .035, 150e6
@@ -59,16 +58,16 @@ def test_ramp_matches_cern_generator_at_effective_population(strength):
                 beamstrahlung_factor=gen.bunch_length_factor, longitudinal_damping_time=gen.tau_z(),
                 emittance_x=gen.emittance_x(), emittance_y=gen.emittance_y(),
                 momentum_compaction=gen.eta(), circumference=gen.circumference,
-                qs=gen.q_s(), energy_spread_SR=gen.sigma_delta_SR())
+                qs=gen.q_s(), energy_spread_sr=gen.sigma_delta_sr())
     collision = dict(half_xing_angle=gen.crossing_angle/2)
     result = beam_beam.compute_longitudinal_sigmas(twiss, beam, collision, ips, strength)
     if strength:
-        assert gen.sigma_z()/gen.bunch_length_factor > gen.sigma_z_SR()
+        assert gen.sigma_z()/gen.bunch_length_factor > gen.sigma_z_sr()
     else:
-        assert gen.sigma_z() == gen.sigma_z_SR() * gen.bunch_length_factor
+        assert gen.sigma_z() == gen.sigma_z_sr() * gen.bunch_length_factor
     for side in ('w', 's'):
-        assert result[f'bunch_length_{side}_BS'] == pytest.approx(gen.sigma_z(), rel=1e-12)
-        assert result[f'energy_spread_{side}_BS'] == pytest.approx(gen.sigma_delta(), rel=1e-12)
+        assert result[f'bunch_length_{side}_bs'] == pytest.approx(gen.sigma_z(), rel=1e-12)
+        assert result[f'energy_spread_{side}_bs'] == pytest.approx(gen.sigma_delta(), rel=1e-12)
     beam['bunch_length'] = gen.sigma_z()
     paired = beam_beam._paired_longitudinal_sigmas([twiss, twiss], [beam, beam], collision, ips, strength)
     assert paired == pytest.approx(result, rel=1e-10)
@@ -78,9 +77,9 @@ def test_ramp_matches_cern_generator_at_effective_population(strength):
         weaker = dict(beam, bunch_population=0.)
         pair = beam_beam._paired_longitudinal_sigmas([twiss, twiss], [beam, weaker], collision, ips, strength)
         swapped = beam_beam._paired_longitudinal_sigmas([twiss, twiss], [weaker, beam], collision, ips, strength)
-        assert pair['bunch_length_w_BS'] == pytest.approx(beam['beamstrahlung_factor']*gen.sigma_z_SR())
-        assert pair['bunch_length_s_BS'] > pair['bunch_length_w_BS']
-        assert pair['bunch_length_s_BS'] == pytest.approx(swapped['bunch_length_w_BS'])
+        assert pair['bunch_length_w_bs'] == pytest.approx(beam['beamstrahlung_factor']*gen.sigma_z_sr())
+        assert pair['bunch_length_s_bs'] > pair['bunch_length_w_bs']
+        assert pair['bunch_length_s_bs'] == pytest.approx(swapped['bunch_length_w_bs'])
 
 
 @pytest.fixture
@@ -96,11 +95,11 @@ def prepared_ring(temp_context_default_func):
     line.particle_ref = xp.Particles(p0c=45.6e9, mass0=xp.ELECTRON_MASS_EV, q0=1.)
     beam = dict(rf_cavities=['rf400'], energy=45.6e9, normalized_emittance_x=2e-5, normalized_emittance_y=1e-7,
                 bunch_length=.015, bunch_population=1e6, momentum_compaction=1e-5,
-                circumference=100., qs=.02, energy_spread_SR=.0004,
+                circumference=100., qs=.02, energy_spread_sr=.0004,
                 longitudinal_damping_time=400., beamstrahlung_factor=1.3,
                 beta_star_ips=['ip'], betastar_x=2., betastar_y=3.)
-    ns['BEAM_BEAM'].update(ips=['ip'], num_slices=5)
-    beam_beam.install_beam_beam_elements(line, beam, ns['BEAM_BEAM'], ip_list=['ip'])
+    ns['beam_beam_settings'].update(ips=['ip'], num_slices=5)
+    beam_beam.install_beam_beam_elements(line, beam, ns['beam_beam_settings'], ip_list=['ip'])
     ns.update(line=line, matched_beam_parameters=beam, machine_parameters=beam)
     return ns
 
@@ -108,7 +107,7 @@ def prepared_ring(temp_context_default_func):
 @pytest.mark.parametrize('plane', [np.pi/2, np.pi/4])
 def test_ramp_rejects_nonhorizontal_crossing(prepared_ring, plane):
     ns = prepared_ring
-    ns['BEAM_BEAM']['xing_plane'] = plane
+    ns['beam_beam_settings']['xing_plane'] = plane
     with pytest.raises(ValueError, match='require horizontal crossing'):
         run_cells(ns, 16)
     assert ns['line']['beambeam_ip'].scale_strength == 0.
@@ -125,12 +124,12 @@ def test_fixed_betas_wait_for_opposing_bunch_length_to_settle(prepared_ring, mon
     # The paired solver also evaluates the physical equations once after the hold.
     factors = iter([1., 1., 1.006, 1., 1.006, 1., 1., 1., 1., 1.] + [1.] * (hold + int(paired)))
     def oscillating_lengths(*args):
-        return dict(bunch_length_w_BS=length, bunch_length_s_BS=1.1 * length * next(factors),
-                    energy_spread_w_BS=.001, energy_spread_s_BS=.001)
+        return dict(bunch_length_w_bs=length, bunch_length_s_bs=1.1 * length * next(factors),
+                    energy_spread_w_bs=.001, energy_spread_s_bs=.001)
 
     twiss = line.twiss(method='6d')
     monkeypatch.setattr(beam_beam, '_forward_twiss', lambda ring: twiss)
-    check = beam_beam._RampConvergence(.01, 5, 10, 0)
+    check = beam_beam._ramp_convergence(.01, 5, 10, 0)
     if paired:
         opposing_beam_line = line.copy()
         opposing_beam_line.particle_ref.q0 = -1.
@@ -142,11 +141,11 @@ def test_fixed_betas_wait_for_opposing_bunch_length_to_settle(prepared_ring, mon
         solve = beam_beam._ramp_one_strength
         rings, bunches = line, beam.copy()
     options = dict(verify=False) if paired else {}
-    rows, _, _ = solve(rings, bunches, ns['BEAM_BEAM'], ['ip'], .3, check, **options)
+    rows, _, _ = solve(rings, bunches, ns['beam_beam_settings'], ['ip'], .3, check, **options)
     assert {row['iteration'] for row in rows} == {10}
     assert all(row['beta_beating'] == 0. and 0. < row['window_change'] < .01 for row in rows)
     check.start_hold(hold)
-    rows, _, _ = solve(rings, bunches, ns['BEAM_BEAM'], ['ip'], .3, check)
+    rows, _, _ = solve(rings, bunches, ns['beam_beam_settings'], ['ip'], .3, check)
     assert {row['iteration'] for row in rows} == {10 + hold}
     if paired:
         assert all(row['hold_change'] <= .01 for row in rows)
@@ -159,7 +158,7 @@ def test_fixed_betas_wait_for_opposing_bunch_length_to_settle(prepared_ring, mon
 def test_anderson_updates_both_lengths_together(prepared_ring):
     line = prepared_ring['line']
     beam = prepared_ring['matched_beam_parameters']
-    mixer = beam_beam._AndersonMixing([line, line.copy()], [beam, beam], ['ip'])
+    mixer = beam_beam._anderson_mixing([line, line.copy()], [beam, beam], ['ip'])
     initial = mixer.state.copy()
     equilibrium = initial.copy()
     equilibrium[-2:] *= [1.1, .9]
@@ -180,15 +179,15 @@ def test_stalled_mixing_cannot_pass_as_equilibrium(prepared_ring, monkeypatch, c
     beam = ns['matched_beam_parameters']
     twiss = positron.twiss(method='6d')
     monkeypatch.setattr(beam_beam, '_forward_twiss', lambda ring: twiss)
-    monkeypatch.setattr(beam_beam._AndersonMixing, 'step', lambda self, target: self.state)
+    monkeypatch.setattr(beam_beam._anderson_mixing, 'step', lambda self, target: self.state)
 
     # Hold the trial optics fixed while the electron equilibrium length differs by 10%.
     length = beam['bunch_length']
     monkeypatch.setattr(beam_beam, '_paired_longitudinal_sigmas', lambda *args: dict(
-        bunch_length_w_BS=length, bunch_length_s_BS=1.1 * length,
-        energy_spread_w_BS=.001, energy_spread_s_BS=.001))
+        bunch_length_w_bs=length, bunch_length_s_bs=1.1 * length,
+        energy_spread_w_bs=.001, energy_spread_s_bs=.001))
     _, result = beam_beam.ramp_lenses(
-        positron, beam, ns['BEAM_BEAM'], opposing_beam_line=electron, opposing_beam_parameters=beam,
+        positron, beam, ns['beam_beam_settings'], opposing_beam_line=electron, opposing_beam_parameters=beam,
         beam_beam_strengths=[1.], strength_resolution=1., confirmation_updates=hold)
     assert 'Unmixed beam-beam residual' in capsys.readouterr().out
     assert result['beam_beam_strength'] == 0. and not result['target_reached']
@@ -198,7 +197,7 @@ def test_stalled_mixing_cannot_pass_as_equilibrium(prepared_ring, monkeypatch, c
 
 
 def test_slow_beta_drift_at_one_ip_accumulates_over_the_window():
-    check = beam_beam._RampConvergence(.01, 5, 20, 0)
+    check = beam_beam._ramp_convergence(.01, 5, 20, 0)
     betas = np.ones((2, 4, 2))  # Two beams, four IPs, two planes.
     lengths = [.004, .005]
     for iteration in range(1, 6):
@@ -211,7 +210,7 @@ def test_slow_beta_drift_at_one_ip_accumulates_over_the_window():
 
 @pytest.mark.parametrize('quantity', ['beta', 'bunch_length'])
 def test_slow_drift_after_a_quiet_window_rejects_the_strength(quantity):
-    check = beam_beam._RampConvergence(.01, 5, 20, 50)
+    check = beam_beam._ramp_convergence(.01, 5, 20, 50)
     betas = np.ones((2, 4, 2))
     lengths = np.ones(2)
     for iteration in range(1, 16):
@@ -222,7 +221,7 @@ def test_slow_drift_after_a_quiet_window_rejects_the_strength(quantity):
             else:
                 lengths[0] *= 1.001
         if iteration == 15:
-            with pytest.raises(beam_beam._RampStepError, match='at fixed strength'):
+            with pytest.raises(beam_beam._ramp_step_error, match='at fixed strength'):
                 check.settled(iteration, previous_betas, betas, previous_lengths, lengths)
         else:
             assert not check.settled(iteration, previous_betas, betas, previous_lengths, lengths)
@@ -242,11 +241,11 @@ def test_cell_16_selects_ramp_for_current_mode_and_loaded_lines(monkeypatch):
 
     monkeypatch.setattr(beam_beam, 'ramp_lenses', record_ramp)
     run_cells(ns, 16)
-    ns['MODE'] = 't'
+    ns['mode'] = 't'
     run_cells(ns, 16)
-    ns.update(MODE='z', opposing_beam_line=None, opposing_beam_parameters=None)
+    ns.update(mode='z', opposing_beam_line=None, opposing_beam_parameters=None)
     run_cells(ns, 16)
-    ns.update(opposing_beam_line=object(), opposing_beam_parameters={}, BEAM_BEAM_STRENGTHS=[.25, 1.])
+    ns.update(opposing_beam_line=object(), opposing_beam_parameters={}, beam_beam_strengths=[.25, 1.])
     run_cells(ns, 16)
     assert requested == [[.5, 1.], [1.], [1.], [.25, 1.]]
 
@@ -258,7 +257,7 @@ def test_opposing_beam_limits_the_ramp_and_lenses_use_its_bunch_sizes(prepared_r
     opposing_beam_line.particle_ref.q0 = -1.
     other = dict(ns['matched_beam_parameters'], bunch_population=2e6,
                  normalized_emittance_x=3e-5, bunch_length=.02)
-    ns.update(opposing_beam_line=opposing_beam_line, opposing_beam_parameters=other, BEAM_BEAM_STRENGTHS=[.25, .251],
+    ns.update(opposing_beam_line=opposing_beam_line, opposing_beam_parameters=other, beam_beam_strengths=[.25, .251],
               tw_matched=tracked.twiss(method='6d'), opposing_beam_tw_matched=opposing_beam_line.twiss(method='6d'))
     run_cells(ns, 15)
     for ring, strong, charge in [(tracked, other, -1), (opposing_beam_line, ns['matched_beam_parameters'], 1)]:
@@ -285,14 +284,14 @@ def test_opposing_beam_limits_the_ramp_and_lenses_use_its_bunch_sizes(prepared_r
     assert ns['machine_parameters'] == result['beam_parameters']
     opposing_beam_final_parameters = ns['opposing_beam_final_parameters']
     assert opposing_beam_final_parameters == result['opposing_beam_parameters']
-    assert opposing_beam_final_parameters['bunch_length'] == result['longitudinal_sigmas']['bunch_length_s_BS']
-    assert ns['machine_parameters']['bunch_length'] == result['longitudinal_sigmas']['bunch_length_w_BS']
+    assert opposing_beam_final_parameters['bunch_length'] == result['longitudinal_sigmas']['bunch_length_s_bs']
+    assert ns['machine_parameters']['bunch_length'] == result['longitudinal_sigmas']['bunch_length_w_bs']
     assert opposing_beam_final_parameters['bunch_population'] == other['bunch_population']
     for ring, side, source in [(tracked, 's', other), (opposing_beam_line, 'w', ns['matched_beam_parameters'])]:
         lens = ring['beambeam_ip']
         assert lens.scale_strength == .25
         assert sum(lens.slices_other_beam_num_particles) == pytest.approx(source['bunch_population'])
-        slicer = xf.TempSlicer(n_slices=5, sigma_z=result['longitudinal_sigmas'][f'bunch_length_{side}_BS'],
+        slicer = xf.TempSlicer(n_slices=5, sigma_z=result['longitudinal_sigmas'][f'bunch_length_{side}_bs'],
                                mode='unicharge')
         np.testing.assert_allclose(lens.slices_other_beam_zeta_center, slicer.bin_centers, atol=1e-15)
 
@@ -329,7 +328,7 @@ def test_paired_ramp_exchanges_incoming_covariances(prepared_ring, monkeypatch):
     # The final unmixed update must use the entrances from the preceding pair of Twiss tables.
     monkeypatch.setattr(beam_beam, '_forward_twiss', observe)
     history, result = beam_beam.ramp_lenses(
-        positron, positron_beam, ns['BEAM_BEAM'], ip_list=['ip'], beam_beam_strengths=[.25],
+        positron, positron_beam, ns['beam_beam_settings'], ip_list=['ip'], beam_beam_strengths=[.25],
         opposing_beam_line=electron, opposing_beam_parameters=electron_beam, beta_beating_tolerance=1.,
         max_iterations=1, convergence_window=1, confirmation_updates=0)
     assert result['target_reached'] and set(history.iteration) == {1}
@@ -345,7 +344,7 @@ def test_paired_ramp_exchanges_incoming_covariances(prepared_ring, monkeypatch):
 def test_tune_shift_uses_the_xfields_crossing_plane_angle(prepared_ring):
     ns = prepared_ring
     line = ns['line']
-    beam = dict(ns['matched_beam_parameters'], bunch_length_BS=.015, energy_spread_BS=.001)
+    beam = dict(ns['matched_beam_parameters'], bunch_length_bs=.015, energy_spread_bs=.001)
     twiss = line.twiss(method='6d')
 
     def tune_shifts(plane_angle, half_angle):
@@ -357,7 +356,7 @@ def test_tune_shift_uses_the_xfields_crossing_plane_angle(prepared_ring):
     sigma_x = np.sqrt(twiss['betx', 'ip'] * beam['normalized_emittance_x'] / beta_gamma)
     sigma_y = np.sqrt(twiss['bety', 'ip'] * beam['normalized_emittance_y'] / beta_gamma)
     half_angle = .015
-    crossing_offset = beam['bunch_length_BS'] * np.tan(half_angle)
+    crossing_offset = beam['bunch_length_bs'] * np.tan(half_angle)
     projected_x = np.hypot(sigma_x, crossing_offset)
     projected_y = np.hypot(sigma_y, crossing_offset)
     for horizontal in (0., np.pi):
@@ -375,7 +374,7 @@ def test_tune_shift_uses_the_xfields_crossing_plane_angle(prepared_ring):
 def test_round_beam_tune_shift_at_head_on_and_crossing_angles(prepared_ring):
     line = prepared_ring['line']
     twiss = line.twiss(method='6d')
-    beam = dict(prepared_ring['matched_beam_parameters'], bunch_length_BS=.015, energy_spread_BS=.001)
+    beam = dict(prepared_ring['matched_beam_parameters'], bunch_length_bs=.015, energy_spread_bs=.001)
     particle = line.particle_ref
     betx, bety = twiss['betx', 'ip'], twiss['bety', 'ip']
     sigma = 25e-6
@@ -386,7 +385,7 @@ def test_round_beam_tune_shift_at_head_on_and_crossing_angles(prepared_ring):
     factor = beam['bunch_population'] * particle.get_classical_particle_radius0() / (
         4 * np.pi * float(particle.gamma0[0]) * sigma**2)
     head_on = factor * np.array([betx, bety])
-    half_angle = np.arctan(sigma / beam['bunch_length_BS'])  # Piwinski angle = 1.
+    half_angle = np.arctan(sigma / beam['bunch_length_bs'])  # Piwinski angle = 1.
     r = np.sqrt(2.)  # At this angle the projected size is r times the head-on size.
     reduction_parallel = 2. / (r * (1. + r))
     reduction_perpendicular = 2. / (1. + r)
@@ -403,7 +402,7 @@ def test_round_beam_tune_shift_at_head_on_and_crossing_angles(prepared_ring):
 
 def test_reverse_twiss_fallback_completes_ramp_and_restores_origin(prepared_ring, monkeypatch, capsys):
     ns = prepared_ring
-    ns['BEAM_BEAM_STRENGTHS'] = np.linspace(.3, 1., 8)
+    ns['beam_beam_strengths'] = np.linspace(.3, 1., 8)
     line = ns['line']
     original_names = list(line.element_names)
     original_twiss = line.twiss
@@ -429,7 +428,7 @@ def test_reverse_twiss_fallback_completes_ramp_and_restores_origin(prepared_ring
     assert table['beta_beating'].max() <= .01
     assert table['window_change'].max() <= .01
     assert table['iteration'].min() >= 5
-    assert lens.scale_strength == ns['BEAM_BEAM']['strength'] == 1.
+    assert lens.scale_strength == ns['beam_beam_settings']['strength'] == 1.
     assert list(line.element_names) == original_names
     assert 'Using the tracked beam optics' in capsys.readouterr().out
     dynamic = ns['ramp_result']
@@ -442,8 +441,8 @@ def test_reverse_twiss_fallback_completes_ramp_and_restores_origin(prepared_ring
     assert final['beta_star_ips'] == ['ip']
     assert final['bunch_length'] > 0 and final['energy_spread'] > 0
     assert np.isfinite(final['beambeam_tuneshift_y'])
-    slicer = xf.TempSlicer(n_slices=ns['BEAM_BEAM']['num_slices'], mode=ns['BEAM_BEAM']['binning_mode'],
-                           sigma_z=dynamic['longitudinal_sigmas']['bunch_length_s_BS'])
+    slicer = xf.TempSlicer(n_slices=ns['beam_beam_settings']['num_slices'], mode=ns['beam_beam_settings']['binning_mode'],
+                           sigma_z=dynamic['longitudinal_sigmas']['bunch_length_s_bs'])
     np.testing.assert_allclose(lens.slices_other_beam_zeta_center, slicer.bin_centers, atol=1e-15)
     np.testing.assert_allclose(lens.slices_other_beam_zeta_bin_width_beamstrahlung,
                                slicer.bin_widths_beamstrahlung)
@@ -475,7 +474,7 @@ def test_full_strength_can_succeed_after_intermediate_steps(prepared_ring, monke
     line = ns['line']
     original_twiss = line.twiss
     lens = line['beambeam_ip']
-    ns['BEAM_BEAM_STRENGTHS'] = [1.]
+    ns['beam_beam_strengths'] = [1.]
     trials = []
 
     def twiss(**options):
@@ -492,7 +491,7 @@ def test_full_strength_can_succeed_after_intermediate_steps(prepared_ring, monke
     history = ns['beta_history']
     assert history['beam_beam_strength'].tolist() == [.5, .5, .75, .75, 1., 1.]
     assert ns['ramp_result']['target_reached']
-    assert lens.scale_strength == ns['BEAM_BEAM']['strength'] == 1.
+    assert lens.scale_strength == ns['beam_beam_settings']['strength'] == 1.
 
 
 @pytest.mark.parametrize('strengths, retained', [([.25, .5, .75], .5), ([.75], .375)])
@@ -516,7 +515,7 @@ def test_confirm_only_the_endpoint_and_restore_lower_candidate(prepared_ring, mo
             lens.scale_strength = .99
             lens.slices_other_beam_Sigma_11 = np.full(lens.num_slices_other_beam, 99.)
             beam['bunch_length'] = 99.
-            raise beam_beam._RampStepError('drift at fixed strength')
+            raise beam_beam._ramp_step_error('drift at fixed strength')
         assert beam['bunch_length'] < 1. and np.max(lens.slices_other_beam_Sigma_11) < 1.
         result = step(ring, beam, collisions, ips, strength, check)
         if not hold:
@@ -525,7 +524,7 @@ def test_confirm_only_the_endpoint_and_restore_lower_candidate(prepared_ring, mo
 
     monkeypatch.setattr(beam_beam, '_ramp_one_strength', trial)
     history, result = beam_beam.ramp_lenses(
-        line, ns['matched_beam_parameters'], ns['BEAM_BEAM'], ip_list=['ip'],
+        line, ns['matched_beam_parameters'], ns['beam_beam_settings'], ip_list=['ip'],
         beam_beam_strengths=strengths, confirmation_updates=6)
     assert calls == [(strength, 0) for strength in strengths] + [(.75, 6), (retained, 6)]
     assert result['beam_beam_strength'] == lens.scale_strength == retained
@@ -542,8 +541,8 @@ def test_invalid_equilibrium_retries_and_keeps_last_accepted_lengths(prepared_ri
     # Use enough beamstrahlung to distinguish an SR-only fallback from a physical equilibrium.
     ns['matched_beam_parameters']['bunch_population'] *= 100
     lens.slices_other_beam_num_particles[:] *= 100
-    ns['BEAM_BEAM_STRENGTHS'] = [.5, .5015]
-    ns['BEAM_BEAM_STRENGTH_RESOLUTION'] = .001
+    ns['beam_beam_strengths'] = [.5, .5015]
+    ns['beam_beam_strength_resolution'] = .001
     original_root = machine_parameters.root
     accepted_centres = []
 
@@ -565,8 +564,8 @@ def test_invalid_equilibrium_retries_and_keeps_last_accepted_lengths(prepared_ri
     assert not result['target_reached']
     assert result['beam_beam_strength'] == lens.scale_strength == pytest.approx(.50075)
     # The final hold recomputes the equilibrium and the corresponding slice centres.
-    slicer = xf.TempSlicer(n_slices=ns['BEAM_BEAM']['num_slices'], mode=ns['BEAM_BEAM']['binning_mode'],
-                           sigma_z=result['longitudinal_sigmas']['bunch_length_s_BS'])
+    slicer = xf.TempSlicer(n_slices=ns['beam_beam_settings']['num_slices'], mode=ns['beam_beam_settings']['binning_mode'],
+                           sigma_z=result['longitudinal_sigmas']['bunch_length_s_bs'])
     np.testing.assert_allclose(lens.slices_other_beam_zeta_center, slicer.bin_centers, rtol=1e-13, atol=1e-18)
     np.testing.assert_allclose(lens.slices_other_beam_zeta_center, accepted_centres[-1], rtol=1e-12, atol=1e-18)
 
@@ -574,12 +573,12 @@ def test_invalid_equilibrium_retries_and_keeps_last_accepted_lengths(prepared_ri
 def test_ramp_with_beamstrahlung_widths_disabled(prepared_ring, monkeypatch):
     ns = prepared_ring
     lens = ns['line']['beambeam_ip']
-    ns['BEAM_BEAM']['beamstrahlung_on'] = False
+    ns['beam_beam_settings']['beamstrahlung_on'] = False
     solve = beam_beam.compute_longitudinal_sigmas
 
     def unequal_bunch_lengths(*args):
         result = solve(*args)
-        result['bunch_length_s_BS'] *= 1.1
+        result['bunch_length_s_bs'] *= 1.1
         return result
 
     monkeypatch.setattr(beam_beam, 'compute_longitudinal_sigmas', unequal_bunch_lengths)
@@ -587,15 +586,15 @@ def test_ramp_with_beamstrahlung_widths_disabled(prepared_ring, monkeypatch):
     dynamic = ns['ramp_result']
     assert dynamic['target_reached'] and lens.scale_strength == 1.
     assert not dynamic['longitudinal_beamstrahlung_widths_updated']
-    slicer = xf.TempSlicer(n_slices=ns['BEAM_BEAM']['num_slices'], mode=ns['BEAM_BEAM']['binning_mode'],
-                           sigma_z=dynamic['longitudinal_sigmas']['bunch_length_s_BS'])
+    slicer = xf.TempSlicer(n_slices=ns['beam_beam_settings']['num_slices'], mode=ns['beam_beam_settings']['binning_mode'],
+                           sigma_z=dynamic['longitudinal_sigmas']['bunch_length_s_bs'])
     np.testing.assert_allclose(lens.slices_other_beam_zeta_center, slicer.bin_centers, atol=1e-15)
     for field in ('slices_other_beam_zeta_bin_width_beamstrahlung',
                   'slices_other_beam_zeta_bin_width_star_beamstrahlung',
                   'slices_other_beam_sqrtSigma_11_beamstrahlung',
                   'slices_other_beam_sqrtSigma_33_beamstrahlung',
                   'slices_other_beam_sqrtSigma_55_beamstrahlung'):
-        np.testing.assert_array_equal(getattr(lens, field), np.zeros(ns['BEAM_BEAM']['num_slices']))
+        np.testing.assert_array_equal(getattr(lens, field), np.zeros(ns['beam_beam_settings']['num_slices']))
 
 
 @pytest.mark.parametrize('failure', ['forward_twiss', 'beta_iteration'])
@@ -646,7 +645,7 @@ def test_refinement_retains_last_converged_optics(prepared_ring, monkeypatch, fa
     monkeypatch.setattr(line, 'twiss', twiss)
     matched = deepcopy(ns['matched_beam_parameters'])
     history, dynamic = beam_beam.ramp_lenses(
-        line, matched, ns['BEAM_BEAM'], ip_list=['ip'], beam_beam_strengths=[.5, 1.],
+        line, matched, ns['beam_beam_settings'], ip_list=['ip'], beam_beam_strengths=[.5, 1.],
         max_iterations=7)
 
     assert matched == ns['matched_beam_parameters']
@@ -655,14 +654,14 @@ def test_refinement_retains_last_converged_optics(prepared_ring, monkeypatch, fa
     assert achieved <= limit < min(failed_strengths)
     assert min(failed_strengths) - achieved <= .001
     assert dynamic['converged'] and not dynamic['target_reached']
-    assert lens.scale_strength == ns['BEAM_BEAM']['strength'] == achieved
+    assert lens.scale_strength == ns['beam_beam_settings']['strength'] == achieved
     assert list(line.element_names) == original_names
     assert history['beam_beam_strength'].tolist() == list(np.repeat(sorted(accepted_lenses), 2))
     assert history['converged'].all()
     np.testing.assert_equal(lens.to_dict(), accepted_lenses[achieved])
     for key in ['betastar_x', 'betastar_y', 'bunch_length', 'energy_spread']:
         assert machine[key] == accepted_beams[achieved][key]
-    assert dynamic['longitudinal_sigmas']['bunch_length_w_BS'] == machine['bunch_length']
+    assert dynamic['longitudinal_sigmas']['bunch_length_w_bs'] == machine['bunch_length']
 
 
 @pytest.mark.parametrize('zero_works', [True, False])
@@ -675,8 +674,8 @@ def test_no_positive_strength_works(prepared_ring, monkeypatch, zero_works):
     matched = deepcopy(ns['matched_beam_parameters'])
     original_twiss = line.twiss
     trials = []
-    ns['BEAM_BEAM_STRENGTHS'] = [.008]
-    ns['BEAM_BEAM_STRENGTH_RESOLUTION'] = .001
+    ns['beam_beam_strengths'] = [.008]
+    ns['beam_beam_strength_resolution'] = .001
 
     def twiss(**options):
         if not options.get('reverse'):
@@ -689,7 +688,7 @@ def test_no_positive_strength_works(prepared_ring, monkeypatch, zero_works):
     if zero_works:
         run_cells(ns, 16)
         dynamic = ns['ramp_result']
-        assert ns['BEAM_BEAM']['strength'] == dynamic['beam_beam_strength'] == 0.
+        assert ns['beam_beam_settings']['strength'] == dynamic['beam_beam_strength'] == 0.
         assert dynamic['beam_parameters'] == matched
         assert not dynamic['target_reached']
         assert dynamic['longitudinal_sigmas'] is None
@@ -712,9 +711,9 @@ def test_failure_after_lens_update_restores_previous_state(prepared_ring, monkey
     line = ns['line']
     lens = line['beambeam_ip']
     names = list(line.element_names)
-    ns['BEAM_BEAM_STRENGTHS'] = [.1]
+    ns['beam_beam_strengths'] = [.1]
     run_cells(ns, 16)
-    ns['BEAM_BEAM_STRENGTHS'] = [.3]
+    ns['beam_beam_strengths'] = [.3]
     original = deepcopy(lens.to_dict())
     reference = deepcopy(ns['machine_parameters'])
     previous_ramp = ns['ramp_result']
@@ -732,13 +731,13 @@ def test_failure_after_lens_update_restores_previous_state(prepared_ring, monkey
     assert list(line.element_names) == names
     assert ns['machine_parameters'] == reference
     assert ns['ramp_result'] is previous_ramp
-    assert ns['BEAM_BEAM']['strength'] == .1
+    assert ns['beam_beam_settings']['strength'] == .1
 
 
 def test_collisions_off_skips_the_ramp():
     ns = settings_namespace()
     ns['ramp_strengths'] = [.5, 1.]
-    ns['BEAM_BEAM']['collisions'] = False
+    ns['beam_beam_settings']['collisions'] = False
     ns['matched_beam_parameters'] = {'beta_star_ips': ['ipa', 'ipd', 'ipg', 'ipj']}
     ns['opposing_beam_parameters'] = {'bunch_length': .02}
     run_cells(ns, 16)

@@ -14,10 +14,10 @@ def test_section_discovery_uses_native_pairs_and_explicit_ip_markers():
     line = xt.Line(elements=[xt.Marker() for _ in names], element_names=names)
     before = line.to_dict()
     assert build_sections(line) == {
-        'STRAIGHT_BOUNDARIES': {
+        'straight_boundaries': {
             'ipa': ['end_ds_start_straight_ipa', 'end_straight_start_ds_ipa'],
             'ipb': ['end_ds_start_straight_ipb', 'end_straight_start_ds_ipb']},
-        'COLLISION_POINTS': ['ipa']}
+        'collision_points': ['ipa']}
     np.testing.assert_equal(line.to_dict(), before)
 
 
@@ -30,7 +30,7 @@ def test_beam_boundaries_match_the_shared_ip_marker(beam):
     entrance, exit_marker = boundaries['ipa']
     names = [entrance, 'ipa', exit_marker, *boundaries['iph_high_energy']]
     line = xt.Line(elements=[xt.Marker() for _ in names], element_names=names)
-    assert build_sections(line) == {'STRAIGHT_BOUNDARIES': boundaries, 'COLLISION_POINTS': ['ipa']}
+    assert build_sections(line) == {'straight_boundaries': boundaries, 'collision_points': ['ipa']}
 
 
 @pytest.mark.parametrize('names', [

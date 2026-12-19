@@ -9,19 +9,20 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
-import lattice_io
+from shared import paths
+from lattice_preparation import lattice_io, machine_parameters
 
 
 @pytest.fixture
 def model_root(tmp_path, monkeypatch):
-    monkeypatch.setattr(lattice_io, 'MODEL_DEFINITIONS_ROOT', tmp_path)
+    monkeypatch.setattr(paths, 'model_definitions_root', tmp_path)
     return tmp_path
 
 
 @pytest.mark.parametrize('kind', ['errors', 'knobs'])
 @pytest.mark.parametrize('model,mode', [('model-a', 'z'), ('model-a', 'w'), ('model-b', 'z')])
 def test_local_definition_path_only_resolves_the_name(model_root, model, mode, kind):
-    path = lattice_io.local_definition_path(model, mode, kind)
+    path = paths.local_definition_path(model, mode, kind)
     assert path == model_root / model / mode / kind / f'fccee_{mode}_{kind}.yaml'
     assert list(model_root.iterdir()) == []
 
@@ -97,19 +98,19 @@ def test_local_definition_lookup_preserves_existing_recipes(model_root, monkeypa
         pytest.fail('Resolving local destinations must not download definitions')
     monkeypatch.setattr(lattice_io, 'urlopen', no_download)
     for model, tolerance in [('model-a', 1e-5), ('model-b', 2e-5)]:
-        path = lattice_io.local_definition_path(model, 'z', 'errors')
-        lattice_io.write_yaml(path, dict(tolerance=tolerance))
+        path = paths.local_definition_path(model, 'z', 'errors')
+        paths.write_yaml(path, dict(tolerance=tolerance))
     for model, tolerance in [('model-a', 1e-5), ('model-b', 2e-5)]:
-        path = lattice_io.local_definition_path(model, 'z', 'errors')
-        assert lattice_io.read_yaml(path)['tolerance'] == tolerance
+        path = paths.local_definition_path(model, 'z', 'errors')
+        assert paths.read_yaml(path)['tolerance'] == tolerance
 
 
 def test_write_yaml_creates_the_folder_for_a_custom_definition(model_root):
-    path = lattice_io.local_definition_path('model-b', 'w', 'rf')
+    path = paths.local_definition_path('model-b', 'w', 'rf')
     assert path == model_root / 'model-b' / 'w' / 'rf' / 'fccee_w_rf.yaml'
     assert not path.parent.exists()
-    lattice_io.write_yaml(path, {'frequency_Hz': 400e6})
-    assert lattice_io.read_yaml(path) == {'frequency_Hz': 400e6}
+    paths.write_yaml(path, {'frequency_hz': 400e6})
+    assert paths.read_yaml(path) == {'frequency_hz': 400e6}
 
 
 def mock_acc_model_lines(monkeypatch, driver, lines):
@@ -122,7 +123,7 @@ def mock_acc_model_lines(monkeypatch, driver, lines):
         assert query['ref'] == ['lattice-tag']
         if request.path.endswith('/tree'):
             assert query['path'] == ['generate_models']
-            names = (driver, 'MachineAndBeamParametersGenerator.py', 'generate_parameter_table_old.py')
+            names = (driver, 'machine_and_beam_parameters_generator.py', 'generate_parameter_table_old.py')
             entries = [dict(type='blob', name=name, path=f'generate_models/{name}')
                        for name in names]
             return BytesIO(json.dumps(entries).encode())
@@ -136,7 +137,7 @@ def mock_acc_model_lines(monkeypatch, driver, lines):
         groups = [dict(lines=selected[:1]), dict(lines=selected[1:])] if selected else []
         return BytesIO(json.dumps(groups).encode())
 
-    monkeypatch.setattr(lattice_io, 'urlopen', from_tag)
+    monkeypatch.setattr(machine_parameters, 'urlopen', from_tag)
     return ranges
 
 
@@ -154,7 +155,7 @@ def test_fetch_only_the_tagged_mode_declarations(monkeypatch, driver):
         'run_optics_calculation()',
     ] + ['report_result()'] * 500
     ranges = mock_acc_model_lines(monkeypatch, driver, lines)
-    source = lattice_io.get_mode_definitions('lattice-tag')
+    source = machine_parameters.get_mode_definitions('lattice-tag')
     definitions = ast.parse(source).body
     assert all(isinstance(stmt, ast.Assign) for stmt in definitions)
     assert [ast.literal_eval(stmt.value) for stmt in definitions] == [{}, {'energy': 45.6}, {'energy': 80}]
@@ -164,7 +165,7 @@ def test_fetch_only_the_tagged_mode_declarations(monkeypatch, driver):
 def test_missing_mode_declarations_raise(monkeypatch):
     mock_acc_model_lines(monkeypatch, 'generate_parameter_table.py', ['compute_the_table()'])
     with pytest.raises(ValueError, match='mode_dict'):
-        lattice_io.get_mode_definitions('lattice-tag')
+        machine_parameters.get_mode_definitions('lattice-tag')
 
 
 @pytest.mark.parametrize('matches', [[], ['001_generate_parameter_table.py', '002_generate_parameter_table.py']])
@@ -177,9 +178,9 @@ def test_parameter_script_requires_one_match_across_all_pages(monkeypatch, match
         entries = [dict(type='blob', name=name, path=f'generate_models/{name}') for name in pages[page - 1]]
         return BytesIO(json.dumps(entries).encode())
 
-    monkeypatch.setattr(lattice_io, 'urlopen', tree_page)
+    monkeypatch.setattr(machine_parameters, 'urlopen', tree_page)
     with pytest.raises(ValueError, match='expected one generate_parameter_table.py'):
-        lattice_io.find_parameter_script('lattice-tag')
+        machine_parameters.find_parameter_script('lattice-tag')
 
 
 @pytest.mark.parametrize('mode', ['z', 'w', 'h', 't'])
@@ -187,7 +188,7 @@ def test_git_download_and_cache_reuse(tmp_path, monkeypatch, mode):
     payload = b'{"elements": {}, "lines": {}}'
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'exact_tag').write_text('Unrelated file with the same name as the tag')
-    monkeypatch.setattr(lattice_io, 'MODEL_DEFINITIONS_ROOT', tmp_path / 'model_definitions')
+    monkeypatch.setattr(paths, 'model_definitions_root', tmp_path / 'model_definitions')
     calls = []
 
     def fetch(url, timeout):

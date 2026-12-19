@@ -13,8 +13,8 @@ error_seed: 12345
 rf:
   cavities: &id001
   - rf600.e
-  frequency_Hz: 600000000.0
-  voltage_V: 150000000.0
+  frequency_hz: 600000000.0
+  voltage_v: 150000000.0
 beam_beam:
   collisions: true
   ramp_strength: 1.0
@@ -42,10 +42,10 @@ beam_parameters:
   normalized_emittance_y: 2.3751602806427055e-07
   bunch_population: 213804338345.524
   bunches_per_beam: 11200.0
-  energy_spread_BS: 0.0015649554806332476
-  bunch_length_BS: 0.014687870493446173
-  energy_spread_SR: 0.0003901966875819415
-  bunch_length_SR: 0.0036737695879546233
+  energy_spread_bs: 0.0015649554806332476
+  bunch_length_bs: 0.014687870493446173
+  energy_spread_sr: 0.0003901966875819415
+  bunch_length_sr: 0.0036737695879546233
   rf_cavities: *id001
   rf_by_frequency: &id002
     600112793.8816466:
@@ -96,10 +96,10 @@ matched_beam_parameters:
   normalized_emittance_y: 2.3751602806427055e-07
   bunch_population: 213804338345.524
   bunches_per_beam: 11200.0
-  energy_spread_BS: 0.0015199002442821301
-  bunch_length_BS: 0.014310124795705497
-  energy_spread_SR: 0.0003901966875819415
-  bunch_length_SR: 0.0036737695879546233
+  energy_spread_bs: 0.0015199002442821301
+  bunch_length_bs: 0.014310124795705497
+  energy_spread_sr: 0.0003901966875819415
+  bunch_length_sr: 0.0036737695879546233
   rf_cavities: *id001
   rf_by_frequency: *id002
   rf_voltage: 150000000.0

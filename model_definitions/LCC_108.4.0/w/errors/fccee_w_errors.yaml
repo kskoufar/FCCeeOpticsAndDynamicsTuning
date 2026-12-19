@@ -1,12 +1,12 @@
 # LCC_108.4.0 WW errors, either beam.
 # Arc QF/QD and SF/SD: “Predicted manufacturing field error” tables at 10 mm.
 
-TRUNCATION: 2.5  # Gaussian cut in input sigmas.
-FIELD_ERROR_DEFAULTS:
+truncation: 2.5  # Gaussian cut in input sigmas.
+field_error_defaults:
   reference: live  # Scale the manufacturing errors with the magnet excitation.
   reference_radius: 0.01  # Metres. bN and aN are relative to the main field at this radius.
 
-FIELD_ERRORS:
+field_errors:
   # Quadrupole manufacturing table, WW rows. b1/a1 give the dipole fields at the nominal centre.
   # systematic is the mean (default 0). random_sigma is the one-sigma spread between magnets.
   - name: arc_quadrupole_qf
@@ -68,17 +68,17 @@ FIELD_ERRORS:
 
 # Skew trim-coil fields
 # Sukara, Skew Quad Perturbations (29 June 2026), Fig. 2, W row. The November tuning slides give the a4 formula (slide 22).
-SKEW_TRIM_COIL_INDUCED_ERRORS:
+skew_trim_coil_induced_errors:
   magnet_categories:
     - arc_sextupole
   skew_gradient_per_ampere: 0.0430  # Skew gradient [T/m] per ampere, assumed common to SF and SD.
-  response_current_limit_A: 5.6  # Maximum absolute current used by the fits [A].
+  response_current_limit_a: 5.6  # Maximum absolute current used by the fits [A].
   reference_radius: 0.01  # Harmonics are in units of 1e-4 of the sextupole field at 10 mm.
 
   # b1: coefficients multiply powers of u = clipped current / current limit, at the stated reference gradient.
   # a4 = slope × clipped current / G + offset, using the actual sextupole G = |B''|/2 [T/m²].
   families:
-    SF:
+    sf:
       family_pattern: '^SF.*$'
       harmonics:
         b1:  # Blue curve at G = 60.1 T/m².
@@ -87,7 +87,7 @@ SKEW_TRIM_COIL_INDUCED_ERRORS:
         a4:
           coefficients: {slope: -3460.0, offset: -0.0225}
           limits: [-330, 330]
-    SD:
+    sd:
       family_pattern: '^SD.*$'
       harmonics:
         b1:  # Orange curve at G = 21.6 T/m².

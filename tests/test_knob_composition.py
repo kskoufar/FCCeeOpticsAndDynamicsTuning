@@ -21,11 +21,11 @@ def model():
 def test_custom_layers_preserve_all_study_controls_and_independent_octupole(tmp_path):
     line = model()
     recipe = dict(
-        ORBIT=dict(knobs=[dict(knob_name='kick', targets=[dict(elements='h', field='knl[0]')])]),
-        OPTICS=dict(knobs=[dict(knob_name='optics_q', targets=[dict(elements='q')])]),
-        COUPLING=dict(knobs=[dict(knob_name='skew_s', targets=[dict(elements='s', field='ksl[1]')])]),
-        TUNE=dict(switch='ts', knobs=[dict(knob_name='tune', targets=[dict(variables='kf')])]),
-        SECOND_ORDER_CHROMATICITY=dict(knobs=[
+        orbit=dict(knobs=[dict(knob_name='kick', targets=[dict(elements='h', field='knl[0]')])]),
+        optics=dict(knobs=[dict(knob_name='optics_q', targets=[dict(elements='q')])]),
+        coupling=dict(knobs=[dict(knob_name='skew_s', targets=[dict(elements='s', field='ksl[1]')])]),
+        tune=dict(switch='ts', knobs=[dict(knob_name='tune', targets=[dict(variables='kf')])]),
+        second_order_chromaticity=dict(knobs=[
             dict(knob_name='oct', targets=[dict(elements_controlled_by='kf', field='knl[3]')])]))
 
     def install(line):

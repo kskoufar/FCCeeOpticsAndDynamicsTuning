@@ -16,10 +16,7 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import urlopen
 
-if __package__:
-    from .lattice_io import CIRCUIT_REPOSITORY, local_definition_path, read_yaml, write_yaml
-else:
-    from lattice_io import CIRCUIT_REPOSITORY, local_definition_path, read_yaml, write_yaml
+from shared.paths import circuit_repository, local_definition_path, read_yaml, write_yaml
 
 
 # Circuit catalogue
@@ -54,7 +51,7 @@ def circuit_catalogue_path(model, mode, beam='p'):
 def get_circuits(model, mode, beam='p', *, ref=None):
     """Download the selected beam's workbook and return its converted local YAML path."""
     filename, path = _catalogue_files(model, mode, beam)
-    repository = CIRCUIT_REPOSITORY.removeprefix('https://github.com/')
+    repository = circuit_repository.removeprefix('https://github.com/')
     selected_ref = ref if ref is not None else 'main'
     try:
         contents = _download_workbook(repository, filename, selected_ref)
@@ -70,7 +67,7 @@ def get_circuits(model, mode, beam='p', *, ref=None):
         selected_ref = history[0]['parents'][0]['sha']
         contents = _download_workbook(repository, filename, selected_ref)
 
-    source = dict(repository=CIRCUIT_REPOSITORY, ref=selected_ref, file=filename)
+    source = dict(repository=circuit_repository, ref=selected_ref, file=filename)
     folder = path.parent
 
     # Finish the download and conversion before replacing the local copies.
@@ -139,14 +136,14 @@ def convert_catalogue(report_path, output_path, source):
 
 
 # LCC naming conventions; 20 m separates the FD from similarly named quadrupoles.
-FINAL_DOUBLET_PREFIXES = ('qd0', 'qf1')
-FINAL_DOUBLET_SEARCH_DISTANCE = 20.0
-CRAB_SEXTUPOLE_PREFIXES = ('scrab',)
-MAGNET_TYPES = ('dipole', 'quadrupole', 'sextupole', 'octupole', 'decapole')
-UNCATALOGUED = 'uncatalogued'  # JSON needs a string key even for magnets without a family.
-MAGNET_CATEGORIES = {f'{area}_{kind}'
+final_doublet_prefixes = ('qd0', 'qf1')
+final_doublet_search_distance = 20.0
+crab_sextupole_prefixes = ('scrab',)
+magnet_types = ('dipole', 'quadrupole', 'sextupole', 'octupole', 'decapole')
+uncatalogued = 'uncatalogued'  # JSON needs a string key even for magnets without a family.
+magnet_categories = {f'{area}_{kind}'
                      for area in ('arc', 'straight', 'ip_to_fd', 'fd_to_cs', 'cs_to_ds')
-                     for kind in MAGNET_TYPES}
+                     for kind in magnet_types}
 
 
 # Nominal magnet fields
@@ -243,7 +240,7 @@ def main_field(line, name, declared=None, require_order=False):
     return result
 
 
-class _ExpressionReferences(list):
+class _expression_references(list):
     """Collect every Xdeps reference for copying, including repeated references to one variable."""
     add = list.append
 
@@ -252,7 +249,7 @@ def _capture_field_expression(expression, original_fields):
     """Freeze fields being replaced, retaining dependencies on excitation knobs."""
     if not hasattr(expression, '_get_dependencies'):
         return expression
-    refs = expression._get_dependencies(_ExpressionReferences())
+    refs = expression._get_dependencies(_expression_references())
     if not any(ref in original_fields for ref in refs):
         return expression
     memo = {}
@@ -424,7 +421,7 @@ def _inventory(line, element_names=None, *, table=None):
 # Section boundaries and beam-specific magnet bores
 
 def build_sections(line):
-    """Return STRAIGHT_BOUNDARIES and COLLISION_POINTS from the line's markers.
+    """Return straight_boundaries and collision_points from the line's markers.
 
     Each straight runs between end_ds_start_straight_<name> and end_straight_start_ds_<name>.
     In 108 the boundary markers end in .p or .e. The IP marker has no beam suffix.
@@ -444,7 +441,7 @@ def build_sections(line):
         section = name.removesuffix('.p').removesuffix('.e')
         boundaries[section] = [starts[name], ends[name]]
     collision_points = [name for name in boundaries if name in markers]
-    return dict(STRAIGHT_BOUNDARIES=boundaries, COLLISION_POINTS=collision_points)
+    return dict(straight_boundaries=boundaries, collision_points=collision_points)
 
 
 def build_magnet_bore_mapping(line, beam_name, magnet_bore_definitions, *, mode=None, beam=None):
@@ -458,8 +455,8 @@ def build_magnet_bore_mapping(line, beam_name, magnet_bore_definitions, *, mode=
     if mode is not None and beam is not None:
         names.append(f'{mode}_{beam}')
     for name in names:
-        if name in magnet_bore_definitions['BEAM_APERTURES']:
-            direction = magnet_bore_definitions['BEAM_DIRECTIONS'][name]
+        if name in magnet_bore_definitions['beam_apertures']:
+            direction = magnet_bore_definitions['beam_directions'][name]
             magnets = build_aperture_mapping(line, name, magnet_bore_definitions)
             return dict(beam_name=name, beam_direction=direction, magnets=magnets)
     return None
@@ -476,8 +473,8 @@ def build_aperture_mapping(line, beam_name, magnet_bore_definitions):
     if circumference <= 0:
         raise ValueError('Magnet bore lookup needs a positive line length')
     positions = dict(zip(table.env_name, table.s))
-    boundaries = magnet_bore_definitions['REGION_BOUNDARIES'][beam_name]
-    bores = magnet_bore_definitions['BEAM_APERTURES'][beam_name]
+    boundaries = magnet_bore_definitions['region_boundaries'][beam_name]
+    bores = magnet_bore_definitions['beam_apertures'][beam_name]
     intervals = []
     for region, (start, end) in boundaries.items():
         start_s = float(positions[start])
@@ -520,13 +517,13 @@ def _ir_edges(groups, ip_s, start, end, circumference):
     edges = {-1: {}, 1: {}}
     for magnet in groups:
         name = magnet['names'][0]
-        if not name.startswith(FINAL_DOUBLET_PREFIXES + CRAB_SEXTUPOLE_PREFIXES):
+        if not name.startswith(final_doublet_prefixes + crab_sextupole_prefixes):
             continue
         distance = _distance_from_ip(magnet['centre'], ip_s, circumference)
         side = -1 if distance < 0 else 1
-        if name.startswith(FINAL_DOUBLET_PREFIXES):
+        if name.startswith(final_doublet_prefixes):
             kind = 'fd'
-            limit = FINAL_DOUBLET_SEARCH_DISTANCE
+            limit = final_doublet_search_distance
         else:
             kind = 'cs'
             boundary = start if side < 0 else end
@@ -543,15 +540,15 @@ def _assign_categories(table, groups, sections):
     positions = dict(zip(table.name, table.s))
     straights = {}
     ir_edges = {}
-    for ip, (entrance, exit_marker) in sections['STRAIGHT_BOUNDARIES'].items():
+    for ip, (entrance, exit_marker) in sections['straight_boundaries'].items():
         start, end = positions[entrance], positions[exit_marker]
         straights[ip] = (start, (end - start) % circumference)
-        if ip in sections['COLLISION_POINTS']:
+        if ip in sections['collision_points']:
             ir_edges[ip] = _ir_edges(groups, positions[ip], start, end, circumference)
 
     for magnet in groups:
         order = magnet['order']
-        if order is None or order >= len(MAGNET_TYPES):
+        if order is None or order >= len(magnet_types):
             magnet['category'] = None
             continue
         s = magnet['centre'] % circumference
@@ -573,7 +570,7 @@ def _assign_categories(table, groups, sections):
             else:
                 area = 'cs_to_ds'
             break
-        magnet['category'] = f'{area}_{MAGNET_TYPES[order]}'
+        magnet['category'] = f'{area}_{magnet_types[order]}'
 
 
 def group_magnets_by_family(line, catalogue, sections):
@@ -591,7 +588,7 @@ def group_magnets_by_family(line, catalogue, sections):
     group_by_element = {name: group for group in groups for name in group['names']}
     unlisted = [name for group in groups for name in group['names'] if name not in family_by_element]
     if unlisted:
-        families[UNCATALOGUED] = unlisted
+        families[uncatalogued] = unlisted
 
     mapping = {}
     for family, names in families.items():

@@ -13,7 +13,11 @@ import xtrack as xt
 from scipy import constants
 from scipy.optimize import root
 
-from machine_parameters import MachineAndBeamParametersGenerator, horizontal_crossing_angle
+
+def get_beam_beam_lens_strengths(line):
+    """Return each 3D beam-beam lens name and its dimensionless scale_strength."""
+    names = line.get_table().rows.match(element_type='BeamBeamBiGaussian3D').env_name
+    return {name: float(line[name].scale_strength) for name in names}
 
 
 def find_interaction_points(line: xt.Line) -> list[str]:
@@ -29,8 +33,8 @@ def find_interaction_points(line: xt.Line) -> list[str]:
     return ip_list
 
 
-_UPPER = np.triu_indices(4)
-_SIGMA_FIELDS = tuple(f'slices_other_beam_Sigma_{i+1}{j+1}' for i, j in zip(*_UPPER))
+_upper = np.triu_indices(4)
+_sigma_fields = tuple(f'slices_other_beam_Sigma_{i+1}{j+1}' for i, j in zip(*_upper))
 
 
 def _transverse_covariances(twiss, beam, rows):
@@ -42,7 +46,7 @@ def _transverse_covariances(twiss, beam, rows):
 
 def _lens_slice_fields(covariance, slicer, beamstrahlung_on):
     """Return the opposing beam's transverse covariances and lab-frame slice sizes at one IP."""
-    fields = dict(zip(_SIGMA_FIELDS, covariance[_UPPER]))
+    fields = dict(zip(_sigma_fields, covariance[_upper]))
 
     if beamstrahlung_on:
         widths = slicer.bin_widths_beamstrahlung
@@ -116,94 +120,55 @@ def install_beam_beam_elements(line, reference_parameters, beam_beam_parameters,
 # Longitudinal equilibrium and tune shifts during the beam-beam ramp
 
 
-class _RampStepError(RuntimeError):
+class _ramp_step_error(RuntimeError):
     """The trial strength has unusable optics or an unconverged equilibrium."""
-
-
-class _RampBeamParameters(MachineAndBeamParametersGenerator):
-    """Supply the lattice damping, synchrotron motion and IP beam sizes to CERN's equilibrium."""
-
-    def __init__(self, twiss, beam, collisions, ip_list, strength):
-        super().__init__()
-        self.energy = beam['energy'] * 1e-9  # GeV
-        self.crossing_angle = horizontal_crossing_angle(collisions)
-        # Twiss supplies the beam sizes. The radiation integrals also need the charge at this step.
-        self.bunch_intensity = strength * beam['bunch_population']
-        self.beamstrahlung_model = 'nohg_nocw'
-        self.bunch_length_factor = beam['beamstrahlung_factor']
-        self.n_ip = len(ip_list)
-        self.beam = beam
-        beta_x, beta_y = _ip_betas(twiss, ip_list).T
-        self.ip_sigma_x = np.sqrt(beta_x * beam['emittance_x'])
-        self.ip_sigma_y = np.sqrt(beta_y * beam['emittance_y'])
-
-    def sigma_x(self):
-        """Horizontal rms size [m] at each collision IP."""
-        return self.ip_sigma_x
-
-    def sigma_y(self):
-        """Vertical rms size [m] at each collision IP."""
-        return self.ip_sigma_y
-
-    def tau_z(self):
-        """Longitudinal damping time from the reference lattice [turns]."""
-        return self.beam['longitudinal_damping_time']
-
-    def beta_s(self):
-        """Longitudinal beta [m] used in the equilibrium, from the reference lattice."""
-        beam = self.beam
-        return abs(beam['momentum_compaction'] * beam['circumference'] / (2*np.pi*beam['qs']))
-
-    def sigma_delta_SR(self):
-        """Natural relative rms energy spread of the reference beam."""
-        return self.beam['energy_spread_SR']
-
-    def eqm_bunch_lengths_no_hg_no_cw(self, lengths):
-        """Sum beamstrahlung over the IPs and count the ring's synchrotron radiation once."""
-        # Each local equation already multiplies its collision terms by n_ip.
-        return np.mean(super().eqm_bunch_lengths_no_hg_no_cw(lengths))
 
 
 def compute_longitudinal_sigmas(twiss, beam, collisions, ip_list, strength=1.):
     """Calculate the common rms length [m] and relative energy spread at this fraction of nominal population."""
-    model = _RampBeamParameters(twiss, beam, collisions, ip_list, strength)
-    length_sr = model.sigma_z_SR()
+    from .machine_parameters import _ramp_beam_parameters
+
+    model = _ramp_beam_parameters(beam, collisions, _ip_betas(twiss, ip_list), strength)
+    length_sr = model.sigma_z_sr()
     length_bs = model.sigma_z()
     if not np.isfinite(length_bs) or length_bs <= 0.:
-        raise _RampStepError(f'Invalid equilibrium bunch length [m]: {length_bs}')
+        raise _ramp_step_error(f'Invalid equilibrium bunch length [m]: {length_bs}')
 
     # CERN may return the SR length on solver failure. Accept it only if the equation balances.
     unscaled = length_bs / model.bunch_length_factor
     residual = model.eqm_bunch_lengths_no_hg_no_cw([unscaled])
     imbalance = abs(residual) / (2 * unscaled**2 / model.tau_z())
     if not np.isfinite(imbalance) or imbalance > 1e-8:
-        raise _RampStepError(f'Longitudinal equilibrium imbalance {imbalance:.3g} (limit 1e-8)')
+        raise _ramp_step_error(f'Longitudinal equilibrium imbalance {imbalance:.3g} (limit 1e-8)')
 
     # Convert to relative spread with the slip factor and synchrotron tune at this ramp step.
     scale = 2*np.pi * twiss.qs / (twiss.line_length * abs(twiss.slip_factor))
-    return dict(bunch_length_w_SR=length_sr, energy_spread_w_SR=length_sr * scale,
-                bunch_length_s_SR=length_sr, energy_spread_s_SR=length_sr * scale,
-                bunch_length_w_BS=length_bs, energy_spread_w_BS=length_bs * scale,
-                bunch_length_s_BS=length_bs, energy_spread_s_BS=length_bs * scale)
+    return dict(bunch_length_w_sr=length_sr, energy_spread_w_sr=length_sr * scale,
+                bunch_length_s_sr=length_sr, energy_spread_s_sr=length_sr * scale,
+                bunch_length_w_bs=length_bs, energy_spread_w_bs=length_bs * scale,
+                bunch_length_s_bs=length_bs, energy_spread_s_bs=length_bs * scale)
 
 
 def _paired_longitudinal_sigmas(twisses, beams, collisions, ips, strength=1.):
     """Solve both no-hourglass bunch lengths with the opposing population and sizes at each IP."""
-    models = [_RampBeamParameters(tw, beam, collisions, ips, strength) for tw, beam in zip(twisses, beams)]
+    from .machine_parameters import _ramp_beam_parameters
+
+    models = [_ramp_beam_parameters(beam, collisions, _ip_betas(tw, ips), strength)
+              for tw, beam in zip(twisses, beams)]
     radius = constants.value('classical electron radius')
-    natural = np.array([m.sigma_z_SR() for m in models])
+    natural = np.array([m.sigma_z_sr() for m in models])
 
     def balance(lengths):
         residuals = []
         for i, own in enumerate(models):
             opposing_beam = models[1-i]
-            # Arguments of CERN's I_0: opposite x, own z, opposite z, own x,
+            # Arguments of CERN's i_0: opposite x, own z, opposite z, own x,
             # opposite y, own y, opposite bunch population. Sum over the common IPs.
             sizes = (opposing_beam.sigma_x(), lengths[i], lengths[1-i], own.sigma_x(),
                      opposing_beam.sigma_y(), own.sigma_y(), opposing_beam.bunch_intensity)
             excitation = (55 / (24*np.sqrt(3)) * own.beta_s()**2 * own.tau_z() / 4
-                          * radius**2 * own.gamma()**5 * 137 * np.sum(own.I_0(3, *sizes)))
-            damping = own.tau_z() / 2 * (4/3) * radius * own.gamma()**3 * np.sum(own.I_0(2, *sizes))
+                          * radius**2 * own.gamma()**5 * 137 * np.sum(own.i_0(3, *sizes)))
+            damping = own.tau_z() / 2 * (4/3) * radius * own.gamma()**3 * np.sum(own.i_0(2, *sizes))
             residuals.append((natural[i]**2 + excitation - (1 + damping)*lengths[i]**2)
                              / natural[i]**2)
         return residuals
@@ -216,13 +181,13 @@ def _paired_longitudinal_sigmas(twisses, beams, collisions, ips, strength=1.):
     # Near the SR-only solution the step can stagnate at machine precision.
     # The balance of excitation and damping determines whether the solution is usable.
     if not np.all(np.isfinite(equilibrium) & (equilibrium > 0)) or not np.all(np.abs(solution.fun) <= 1e-8):
-        raise _RampStepError(f'The two bunch lengths did not reach equilibrium; residuals {solution.fun}')
+        raise _ramp_step_error(f'The two bunch lengths did not reach equilibrium; residuals {solution.fun}')
     lengths = equilibrium * [m.bunch_length_factor for m in models]
     spreads = [2*np.pi*tw.qs / (tw.line_length*abs(tw.slip_factor)) for tw in twisses]
-    return dict(bunch_length_w_SR=natural[0], energy_spread_w_SR=natural[0]*spreads[0],
-                bunch_length_s_SR=natural[1], energy_spread_s_SR=natural[1]*spreads[1],
-                bunch_length_w_BS=lengths[0], energy_spread_w_BS=lengths[0]*spreads[0],
-                bunch_length_s_BS=lengths[1], energy_spread_s_BS=lengths[1]*spreads[1])
+    return dict(bunch_length_w_sr=natural[0], energy_spread_w_sr=natural[0]*spreads[0],
+                bunch_length_s_sr=natural[1], energy_spread_s_sr=natural[1]*spreads[1],
+                bunch_length_w_bs=lengths[0], energy_spread_w_bs=lengths[0]*spreads[0],
+                bunch_length_s_bs=lengths[1], energy_spread_s_bs=lengths[1]*spreads[1])
 
 
 def compute_beam_beam_tune_shift(twiss, beam, collisions, ip, particle_ref, *, strong_twiss=None):
@@ -241,10 +206,10 @@ def compute_beam_beam_tune_shift(twiss, beam, collisions, ip, particle_ref, *, s
     source = twiss if strong_twiss is None else strong_twiss
     covariance = source.get_beam_covariance(
         nemitt_x=beam['normalized_emittance_x'], nemitt_y=beam['normalized_emittance_y'],
-        gemitt_zeta=beam['bunch_length_BS'] * beam['energy_spread_BS'])
+        gemitt_zeta=beam['bunch_length_bs'] * beam['energy_spread_bs'])
     sigma_x = np.sqrt(covariance['Sigma11', ip])
     sigma_y = np.sqrt(covariance['Sigma33', ip])
-    projected_length = beam['bunch_length_BS'] * np.tan(collisions['half_xing_angle'])
+    projected_length = beam['bunch_length_bs'] * np.tan(collisions['half_xing_angle'])
     if horizontal:
         sigma_x = np.hypot(sigma_x, projected_length)
     else:
@@ -296,10 +261,10 @@ def _forward_twiss(line):
     except AssertionError as exc:
         if 'particles were lost during twiss' not in str(exc).lower():
             raise
-        raise _RampStepError(f'{species} Twiss: {exc}') from exc
+        raise _ramp_step_error(f'{species} Twiss: {exc}') from exc
     except (xt.twiss.ClosedOrbitSearchError, ValueError, np.linalg.LinAlgError, RuntimeError,
             FloatingPointError) as exc:
-        raise _RampStepError(f'{species} Twiss: {str(exc) or type(exc).__name__}') from exc
+        raise _ramp_step_error(f'{species} Twiss: {str(exc) or type(exc).__name__}') from exc
 
 
 def _lens_settings(line, ip_list):
@@ -323,7 +288,7 @@ def _restore_lens_settings(line, settings):
             setattr(lens, key, value)
 
 
-class _RampConvergence:
+class _ramp_convergence:
     """Check that the IP betas and bunch lengths stay near their first settled values."""
 
     def __init__(self, tolerance, window, max_iterations, confirmation_updates, labels=None):
@@ -365,7 +330,7 @@ class _RampConvergence:
                 self.finish = iteration + self.confirmation_updates
             elif iteration == self.max_iterations:
                 label = self.labels[movement.argmax()] if self.labels else 'IP beta or bunch length'
-                raise _RampStepError(f'{label} moved {self.window_change:.3%} over the last '
+                raise _ramp_step_error(f'{label} moved {self.window_change:.3%} over the last '
                                      f'{self.changes.maxlen} updates (iteration {iteration})')
         else:
             excursions = np.abs(values / self.reference - 1.)
@@ -373,14 +338,14 @@ class _RampConvergence:
             excursion = excursions[index]
             if not excursion <= self.tolerance:
                 label = self.labels[index] if self.labels else 'IP beta or bunch length'
-                raise _RampStepError(f'{label} moved {excursion:.3%} at fixed strength '
+                raise _ramp_step_error(f'{label} moved {excursion:.3%} at fixed strength '
                                      f'({self.reference[index]:.6g} to {values[index]:.6g} m)')
             self.hold_change = max(self.hold_change, excursion)
         if self.reference is None or iteration < self.finish:
             return False
         if not quiet:
             label = self.labels[movement.argmax()] if self.labels else 'IP beta or bunch length'
-            raise _RampStepError(f'{label} moved {self.window_change:.3%} over the final '
+            raise _ramp_step_error(f'{label} moved {self.window_change:.3%} over the final '
                                  f'{self.changes.maxlen} updates at fixed strength')
         return True
 
@@ -413,14 +378,14 @@ def _ramp_one_strength(line, beam, collisions, ip_list, strength, check):
 
         longitudinal = compute_longitudinal_sigmas(strong_twiss, beam, collisions, ip_list, strength)
         previous_lengths = lengths
-        lengths = [longitudinal['bunch_length_w_BS'], longitudinal['bunch_length_s_BS']]
+        lengths = [longitudinal['bunch_length_w_bs'], longitudinal['bunch_length_s_bs']]
         # The scalar beta values in the ramp summary describe the first collision IP.
         beam['betastar_x'] = float(strong_twiss['betx', ip_list[0]])
         beam['betastar_y'] = float(strong_twiss['bety', ip_list[0]])
-        beam['bunch_length'] = beam['bunch_length_BS'] = longitudinal['bunch_length_w_BS']
-        beam['energy_spread'] = beam['energy_spread_BS'] = longitudinal['energy_spread_w_BS']
+        beam['bunch_length'] = beam['bunch_length_bs'] = longitudinal['bunch_length_w_bs']
+        beam['energy_spread'] = beam['energy_spread_bs'] = longitudinal['energy_spread_w_bs']
         covariances = _transverse_covariances(strong_twiss, beam, ip_list)
-        _update_lens_sizes(line, covariances, collisions, ip_list, longitudinal['bunch_length_s_BS'])
+        _update_lens_sizes(line, covariances, collisions, ip_list, longitudinal['bunch_length_s_bs'])
 
         before = _ip_betas(weak_twiss, ip_list)
         weak_twiss = _forward_twiss(line)
@@ -431,18 +396,18 @@ def _ramp_one_strength(line, beam, collisions, ip_list, strength, check):
                             hold_change=check.hold_change if check.confirmation_updates else np.nan, converged=True)
                        for ip, betas in zip(ip_list, after) for plane, beta in zip(('x', 'y'), betas)]
             return records, longitudinal, weak_twiss
-    raise _RampStepError('IP betas and bunch lengths did not settle')
+    raise _ramp_step_error('IP betas and bunch lengths did not settle')
 
 
 def _covariance_matrices(moments):
     """Reconstruct each symmetric 4 by 4 matrix from its ten independent entries."""
     matrices = np.empty((*moments.shape[:-1], 4, 4))
-    i, j = _UPPER
+    i, j = _upper
     matrices[..., i, j] = matrices[..., j, i] = moments
     return matrices
 
 
-class _AndersonMixing:
+class _anderson_mixing:
     """Advance both beams' IP covariances and bunch lengths together at one fixed strength."""
 
     def __init__(self, lines, beams, ips):
@@ -452,12 +417,12 @@ class _AndersonMixing:
         for line in reversed(lines):
             for ip in ips:
                 lens = line.get(f'beambeam_{ip}')
-                moments.append([getattr(lens, field)[0] for field in _SIGMA_FIELDS])
+                moments.append([getattr(lens, field)[0] for field in _sigma_fields])
         lengths = [beam['bunch_length'] for beam in beams]
         self.state = np.r_[np.ravel(moments), lengths]
 
         # Scale Sigma_ij by sigma_i * sigma_j so different units have comparable weight.
-        i, j = _UPPER
+        i, j = _upper
         variances = np.array(moments)[:, i == j]
         scales = np.sqrt(variances[:, i] * variances[:, j])
         self.scale = np.r_[scales.ravel(), lengths]
@@ -469,7 +434,7 @@ class _AndersonMixing:
         x = self.state / self.scale
         residual = (target - self.state) / self.scale
         if not np.all(np.isfinite(residual)):
-            raise _RampStepError('Non-finite beam-beam residual')
+            raise _ramp_step_error('Non-finite beam-beam residual')
         self.states.append(x)
         self.residuals.append(residual)
         if len(self.states) > 1:
@@ -486,7 +451,7 @@ class _AndersonMixing:
 def _pair_target(twisses, beams, collisions, ips, strength):
     """Calculate the physical lens inputs for both beams from the same pair of Twiss tables."""
     longitudinal = _paired_longitudinal_sigmas(twisses, beams, collisions, ips, strength)
-    lengths = [longitudinal['bunch_length_w_BS'], longitudinal['bunch_length_s_BS']]
+    lengths = [longitudinal['bunch_length_w_bs'], longitudinal['bunch_length_s_bs']]
     entrances = [f'beambeam_{ip}' for ip in ips]
     # The opposing beam's forward frame reverses x and py.
     reverse = np.diag([-1., 1., 1., -1.])
@@ -494,7 +459,7 @@ def _pair_target(twisses, beams, collisions, ips, strength):
     for twiss, beam in zip(twisses, beams):
         incoming = _transverse_covariances(twiss, beam, entrances)
         for covariance in incoming:
-            moments.append((reverse @ covariance @ reverse)[_UPPER])
+            moments.append((reverse @ covariance @ reverse)[_upper])
     return np.r_[np.ravel(moments), lengths], longitudinal
 
 
@@ -502,10 +467,10 @@ def _apply_pair_state(state, lines, beams, collisions, ips):
     """Set both opposing lenses before recalculating either beam's optics."""
     lengths = state[-2:]
     if not np.all(np.isfinite(state)) or np.any(lengths <= 0):
-        raise _RampStepError('Invalid beam moments or bunch length')
+        raise _ramp_step_error('Invalid beam moments or bunch length')
     covariances = _covariance_matrices(state[:-2].reshape(2, len(ips), -1))
     if np.any(np.linalg.eigvalsh(covariances) <= 0):
-        raise _RampStepError('Non-positive transverse covariance')
+        raise _ramp_step_error('Non-positive transverse covariance')
     for i, beam in enumerate(beams):
         beam['bunch_length'] = lengths[i]
         _update_lens_sizes(lines[1-i], covariances[i], collisions, ips, lengths[i])
@@ -519,7 +484,7 @@ def _ramp_pair(lines, beams, collisions, ips, strength, check, *, verify=True):
         for ip in ips:
             line[f'beambeam_{ip}'].scale_strength = strength
     if check.mixer is None:
-        check.mixer = _AndersonMixing(lines, beams, ips)
+        check.mixer = _anderson_mixing(lines, beams, ips)
     mixer = check.mixer
     twisses = [_forward_twiss(line) for line in lines]
     betas = np.array([_ip_betas(tw, ips) for tw in twisses])
@@ -531,14 +496,14 @@ def _ramp_pair(lines, beams, collisions, ips, strength, check, *, verify=True):
         if check.settled(iteration, previous_betas, betas, previous_lengths, state[-2:]):
             break
     else:
-        raise _RampStepError('IP betas and bunch lengths did not settle')
+        raise _ramp_step_error('IP betas and bunch lengths did not settle')
 
     if verify:
         # A small mixed step alone can hide a disagreement with the physical equations.
         target, longitudinal = _pair_target(twisses, beams, collisions, ips, strength)
         residual = np.max(np.abs((target - state) / mixer.scale))
         if not residual <= check.tolerance:
-            raise _RampStepError(f'Unmixed beam-beam residual {residual:.3g} exceeds {check.tolerance:g}')
+            raise _ramp_step_error(f'Unmixed beam-beam residual {residual:.3g} exceeds {check.tolerance:g}')
         previous_betas = betas
         twisses, betas = _apply_pair_state(target, lines, beams, collisions, ips)
         # The physical update must also satisfy the final window and hold limits.
@@ -548,8 +513,8 @@ def _ramp_pair(lines, beams, collisions, ips, strength, check, *, verify=True):
     for i, side in enumerate(('w', 's')):
         beam = beams[i]
         beam['betastar_x'], beam['betastar_y'] = betas[i, 0]
-        beam['bunch_length_BS'] = beam['bunch_length']
-        beam['energy_spread'] = beam['energy_spread_BS'] = longitudinal[f'energy_spread_{side}_BS']
+        beam['bunch_length_bs'] = beam['bunch_length']
+        beam['energy_spread'] = beam['energy_spread_bs'] = longitudinal[f'energy_spread_{side}_bs']
         species = 'p' if lines[i].particle_ref.q0 > 0 else 'e'
         for ip, pair in zip(ips, betas[i]):
             for plane, beta in zip(('x', 'y'), pair):
@@ -625,7 +590,7 @@ def ramp_lenses(line, beam_parameters, collisions, *, ip_list=None,
 
     def new_check():
         """Start the short convergence test for a new strength."""
-        return _RampConvergence(beta_beating_tolerance, convergence_window, max_iterations, 0, labels)
+        return _ramp_convergence(beta_beating_tolerance, convergence_window, max_iterations, 0, labels)
 
     def run_step(strength, starting_beams, check, *, verify=True):
         """Solve from copies so a failed step cannot alter the retained bunch parameters."""
@@ -658,7 +623,7 @@ def ramp_lenses(line, beam_parameters, collisions, *, ip_list=None,
             try:
                 trial, step, longitudinal, twisses = run_step(
                     strength, beams, check, verify=confirmation_updates == 0)
-            except _RampStepError as exc:
+            except _ramp_step_error as exc:
                 for ring, settings in zip(lines, accepted):
                     _restore_lens_settings(ring, settings)
                 print(f'Beam-beam ramp step failed at {strength:.2%}: {exc}')
@@ -689,7 +654,7 @@ def ramp_lenses(line, beam_parameters, collisions, *, ip_list=None,
                 try:
                     beams, step, accepted_longitudinal, accepted_twisses = run_step(
                         strength, starting_beams, check)
-                except _RampStepError as exc:
+                except _ramp_step_error as exc:
                     print(f'Beam-beam confirmation failed at {strength:.2%}: {exc}')
                     # Below the first ramp point, use the nominal optics to try a smaller strength.
                     if not candidates and strength > strength_resolution:
@@ -732,8 +697,8 @@ def ramp_lenses(line, beam_parameters, collisions, *, ip_list=None,
             except Exception as exc:
                 print(f'Beam-beam tune-shift estimate unavailable: {exc}')
                 xi_x, xi_y = None, None
-            updated = {key: beams[i][key] for key in ('betastar_x', 'betastar_y', 'bunch_length_BS',
-                                                       'energy_spread_BS', 'bunch_length', 'energy_spread')}
+            updated = {key: beams[i][key] for key in ('betastar_x', 'betastar_y', 'bunch_length_bs',
+                                                       'energy_spread_bs', 'bunch_length', 'energy_spread')}
             updated.update(beta_star_ips=[ip_list[0]], beambeam_tuneshift_x=xi_x, beambeam_tuneshift_y=xi_y)
             final_updates.append(updated)
     except Exception:

@@ -15,10 +15,10 @@ from openpyxl import Workbook
 import pytest
 import xtrack as xt
 
-import circuits_and_families as circuits_preparation
-import lattice_io
+from shared import paths
+from lattice_preparation import circuits_and_families as circuits_preparation
 from error_records import mapping_for, named_entry, original_error_definitions
-from lattice_io import read_yaml, write_yaml
+from shared.paths import read_yaml, write_yaml
 
 
 @pytest.fixture
@@ -29,7 +29,7 @@ def catalogue():
 
 
 def test_catalogue_records_the_checked_source_and_names(catalogue):
-    assert catalogue['source']['repository'] == lattice_io.CIRCUIT_REPOSITORY
+    assert catalogue['source']['repository'] == paths.circuit_repository
     assert catalogue['source']['file'] == 'LCC_108/FCC_Magnet_Report_z_beam_1.xlsx'
     assert re.fullmatch('[a-f0-9]{64}', catalogue['source']['sha256'])
     assert 'qf2a.0.p' in catalogue['families']['QF2A']
@@ -40,7 +40,7 @@ def test_catalogue_records_the_checked_source_and_names(catalogue):
 
 @pytest.fixture
 def circuits_folder(tmp_path, monkeypatch):
-    monkeypatch.setattr(lattice_io, 'MODEL_DEFINITIONS_ROOT', tmp_path)
+    monkeypatch.setattr(paths, 'model_definitions_root', tmp_path)
     folder = tmp_path / 'LCC_999.1.2' / 'w' / 'circuits'
     folder.mkdir(parents=True)
     return folder
@@ -103,7 +103,7 @@ def test_missing_circuits_yaml_converts_the_selected_report(
     path = circuits_folder / 'fccee_w_circuits_beam_1.yaml'
     assert circuits_preparation.get_circuits('LCC_999.1.2', 'w') == path
     data = read_yaml(path)
-    assert data['source'] == dict(repository=lattice_io.CIRCUIT_REPOSITORY, ref='main',
+    assert data['source'] == dict(repository=paths.circuit_repository, ref='main',
                                   file='LCC_999/FCC_Magnet_Report_w_beam_1.xlsx', sha256=sha256(report_bytes).hexdigest())
     assert data['families'] == {'B': ['b.0'], 'QF2A': ['qf2a.0'], 'SF1A': ['sf1a.0'],
                                 'Q_IND': ['q_ind.0'], 'OCT': ['oct.0']}
@@ -159,7 +159,7 @@ def test_refresh_replaces_the_old_catalogue(circuits_folder, monkeypatch, report
 
 
 def test_explicit_model_tag_and_top_mode(monkeypatch, tmp_path, report_bytes):
-    monkeypatch.setattr(lattice_io, 'MODEL_DEFINITIONS_ROOT', tmp_path)
+    monkeypatch.setattr(paths, 'model_definitions_root', tmp_path)
     model = 'dev_999_1_2'
     urls = []
 
@@ -177,7 +177,7 @@ def test_explicit_model_tag_and_top_mode(monkeypatch, tmp_path, report_bytes):
 
 @pytest.mark.parametrize('mode', ['z', 't'])
 def test_108_caches_a_separate_workbook_and_yaml_for_each_beam(monkeypatch, tmp_path, report_bytes, mode):
-    monkeypatch.setattr(lattice_io, 'MODEL_DEFINITIONS_ROOT', tmp_path)
+    monkeypatch.setattr(paths, 'model_definitions_root', tmp_path)
     downloads = []
 
     def download(repository, filename, ref):
@@ -222,7 +222,7 @@ def test_removed_workbook_is_downloaded_from_its_last_revision(circuits_folder, 
     monkeypatch.setattr(circuits_preparation, 'urlopen', download)
     path = circuits_preparation.get_circuits('LCC_999.1.2', 'w')
     catalogue = read_yaml(path)
-    assert catalogue['source'] == dict(repository=lattice_io.CIRCUIT_REPOSITORY, ref=revision,
+    assert catalogue['source'] == dict(repository=paths.circuit_repository, ref=revision,
                                        file=filename, sha256=sha256(report_bytes).hexdigest())
     assert catalogue['families']['QF2A'] == ['qf2a.0']
     assert (circuits_folder / 'FCC_Magnet_Report_w_beam_1.xlsx').read_bytes() == report_bytes
@@ -263,39 +263,39 @@ def test_failed_download_preserves_cached_files(circuits_folder, monkeypatch, re
 def test_shared_categories_use_catalogue_groups(catalogue):
     definitions = original_error_definitions()
     members = {name for names in catalogue['families'].values() for name in names}
-    misalignment = definitions['MAGNET_MISALIGNMENT_ERRORS']
-    fields = definitions['FIELD_ERRORS']
+    misalignment = definitions['magnet_misalignment_errors']
+    fields = definitions['field_errors']
     assert not {'MAGNET_CATEGORY_ASSIGNMENTS', 'MAGNET_CATEGORY_RULES'} & definitions.keys()
     assert len(misalignment) == 14
     assert {category for entry in misalignment for category in entry['magnet_categories']} == {category for group in fields
                                  for category in group['magnet_categories']}
-    assert set(definitions['MAGNETIC_CENTRE_ERRORS']) == {'arc_quadrupole'}
+    assert set(definitions['magnetic_centre_errors']) == {'arc_quadrupole'}
     assert named_entry(fields, 'arc_sext_sf')['family_pattern'] == '^SF.*$'
     assert named_entry(fields, 'arc_sext_sd')['family_pattern'] == '^SD.*$'
     assert 'UNCATALOGUED_ELEMENTS' not in definitions
     assert members.isdisjoint(f'oct0{side}.{i}' for side in ('l', 'r') for i in range(4))
-    assert definitions['EXCLUDED_ELEMENTS'] == []
-    assert definitions['ELEMENT_ERROR_OVERRIDES'] == {}
+    assert definitions['excluded_elements'] == []
+    assert definitions['element_error_overrides'] == {}
 
 
 def test_error_component_names_distinguish_random_and_systematic(catalogue):
     definitions = original_error_definitions()
-    for parameters in [entry['axes'] for entry in definitions['MAGNET_MISALIGNMENT_ERRORS']]:
+    for parameters in [entry['axes'] for entry in definitions['magnet_misalignment_errors']]:
         assert set(parameters) == {'shift_x', 'shift_y', 'shift_s', 'rot_s_rad'}
         assert all(set(settings) == {'systematic', 'random_sigma'} for settings in parameters.values())
         assert all(settings['systematic'] == 0. for settings in parameters.values())
-    for source in ('GIRDER_MISALIGNMENT_ERRORS', 'BPM_READOUT_ERRORS'):
+    for source in ('girder_misalignment_errors', 'bpm_readout_errors'):
         assert all(set(settings) == {'systematic', 'random_sigma'}
                    for settings in definitions[source].values())
         assert all(settings['systematic'] == 0. for settings in definitions[source].values())
-    for parameters in definitions['MAGNETIC_CENTRE_ERRORS'].values():
+    for parameters in definitions['magnetic_centre_errors'].values():
         assert all(set(settings) == {'systematic', 'random_sigma'} for settings in parameters.values())
-    for group in definitions['FIELD_ERRORS']:
+    for group in definitions['field_errors']:
         for settings in group['harmonics'].values():
             assert {'systematic', 'random_sigma'} <= set(settings)
             assert set(settings) <= {'systematic', 'random_sigma', 'systematic_sign'}
-    assert 'ADDITIONAL_MISALIGNMENTS' not in definitions
-    assert not {'SIGMAS', 'ERROR_MAPPING', 'MAGNET_LAYOUT_CATEGORIES'} & definitions.keys()
+    assert 'additional_misalignments' not in definitions
+    assert not {'sigmas_by_category', 'ERROR_MAPPING', 'MAGNET_LAYOUT_CATEGORIES'} & definitions.keys()
 
 
 def test_zero_multipole_preserves_catalogue_membership_without_a_category(model_input, error_families):
@@ -336,9 +336,9 @@ def test_mapping_uses_configured_boundaries_and_preserves_catalogue_region(model
     catalogue['regions'] = {'INS2': ['qf2a.0']}
     sections = circuits_preparation.build_sections(moved)
     # A different model may name its straights differently.
-    sections['STRAIGHT_BOUNDARIES'] = {
+    sections['straight_boundaries'] = {
         'custom_straight': ('end_ds_start_straight_ipb', 'end_straight_start_ds_ipb')}
-    sections['COLLISION_POINTS'] = []
+    sections['collision_points'] = []
     mapping = circuits_preparation.group_magnets_by_family(moved, catalogue, sections)
     assert moved.metadata['magnets_by_family'] is mapping
     assert mapping['QF2A'][0] == dict(

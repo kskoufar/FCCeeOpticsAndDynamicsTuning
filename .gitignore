@@ -30,4 +30,4 @@ from_satya/
 !/prepared_lattices/**/
 !/prepared_lattices/LCC_108.4.0/[zt]/prepared_lattice_[pe].json.gz
 !/prepared_lattices/LCC_108.4.0/[zt]/prepared_machine_parameters_[pe].yaml
-!/prepared_lattices/LCC_108.4.0/[zt]/FCCee_lattice_metadata.html
+!/prepared_lattices/LCC_108.4.0/[zt]/fccee_lattice_metadata.html

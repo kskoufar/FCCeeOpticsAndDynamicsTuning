@@ -6,10 +6,10 @@ import numpy as np
 import xtrack as xt
 
 from lattice_preparation.knobs import strength_knob_record
-from optics_tuning.correction_optimizer import CorrectionOptimizer
+from optics_tuning.correction_optimizer import correction_optimizer
 
 
-DEFAULT_TUNE_CORR_SETTINGS = SimpleNamespace(
+default_tune_corr_settings = SimpleNamespace(
     tune_tol=1e-5,
 )
 
@@ -17,7 +17,7 @@ DEFAULT_TUNE_CORR_SETTINGS = SimpleNamespace(
 def build_tune_corr_optimizer(line, reference, *, settings=None, **twiss_kwargs):
     """Build a correction optimizer with local targets, response and diagnostics."""
     if settings is None:
-        settings = copy(DEFAULT_TUNE_CORR_SETTINGS)
+        settings = copy(default_tune_corr_settings)
     circuits = strength_knob_record(line.metadata['correction_knobs']['tunes'])
     knobs = circuits['knob_names']
     response = build_tune_response(
@@ -31,7 +31,7 @@ def build_tune_corr_optimizer(line, reference, *, settings=None, **twiss_kwargs)
     vary = []
     for knob in knobs:
         vary.append(xt.Vary(knob, step=1e-7))
-    optimizer = CorrectionOptimizer(
+    optimizer = correction_optimizer(
         line=line, reference_twiss=reference, settings=settings,
         method='4d', delta0=0., chrom=False, radiation_integrals=False,
         allow_twiss_failure=False,

@@ -7,16 +7,16 @@ from scipy.constants import c, e
 import xpart as xp
 import xtrack as xt
 
-import lattice_io
-import machine_parameters
-from machine_parameters import get_machine_parameters, get_rf_cavities, get_selected_rf
-from lattice_io import machine_parameters_input_path, read_yaml
+from shared import paths
+from lattice_preparation import machine_parameters
+from lattice_preparation.machine_parameters import get_machine_parameters, get_rf_cavities, get_selected_rf
+from shared.paths import machine_parameters_input_path, read_yaml
 from constructor_cells import run_beam_cells, run_cells, settings_namespace
 
 
-MODEL = 'LCC_108.4.0'
+model = 'LCC_108.4.0'
 
-BEAM_BEAM = dict(
+beam_beam_settings = dict(
     ips=['ipa', 'ipd', 'ipg', 'ipj'],
     half_xing_angle=15e-3,
     xing_plane=0,
@@ -52,7 +52,7 @@ def test_rf_frequency_from_harmonic_and_voltage_sum(temp_context_default_func):
         get_selected_rf(line, [], 100.)
 
 
-class GeneratorTwiss:
+class generator_twiss:
     ip_names = ('ipa', 'ipd', 'ipg', 'ipj')
     eq_gemitt_x = 7e-10
     energy_loss = 35e6
@@ -76,8 +76,8 @@ class GeneratorTwiss:
 def test_beam_generator_energy_emittance_and_power_conventions(temp_context_default_func, collisions):
     line = xt.Line(elements={'rf': xt.Cavity(voltage=150e6, frequency=600e6)})
     line.particle_ref = xp.Particles(energy0=45.6e9, mass0=xp.ELECTRON_MASS_EV, q0=1.)
-    reference = get_machine_parameters(line, GeneratorTwiss(), MODEL, 'z', dict(BEAM_BEAM, collisions=collisions),
-                                      collision_ips=GeneratorTwiss.ip_names)
+    reference = get_machine_parameters(line, generator_twiss(), model, 'z', dict(beam_beam_settings, collisions=collisions),
+                                      collision_ips=generator_twiss.ip_names)
     assert reference['energy'] == pytest.approx(45.6e9)
     assert reference['energy_loss_per_turn'] == pytest.approx(35e6)
     assert reference['normalized_emittance_x'] == pytest.approx(
@@ -88,16 +88,16 @@ def test_beam_generator_energy_emittance_and_power_conventions(temp_context_defa
     assert reference['beambeam_tuneshift_y'] <= .09 * (1 + 1e-10)
     assert reference['beamstrahlung_model'] == 'nohg_nocw'
     # A bracketed equilibrium solve for these optics with no extra Z lengthening.
-    assert reference['bunch_length_BS'] == pytest.approx(.01216304986, rel=1e-7)
-    assert reference['energy_spread_BS'] == pytest.approx(.00209186688, rel=1e-7)
-    assert reference['bunch_length_BS'] > reference['bunch_length_SR'] > 0
-    state = 'BS' if collisions else 'SR'
+    assert reference['bunch_length_bs'] == pytest.approx(.01216304986, rel=1e-7)
+    assert reference['energy_spread_bs'] == pytest.approx(.00209186688, rel=1e-7)
+    assert reference['bunch_length_bs'] > reference['bunch_length_sr'] > 0
+    state = 'bs' if collisions else 'sr'
     assert reference['bunch_length'] == reference[f'bunch_length_{state}']
     assert reference['energy_spread'] == reference[f'energy_spread_{state}']
 
 
 def test_rf_sum_uses_all_lattice_frequencies_and_counts_each_passage(temp_context_default_func):
-    twiss = GeneratorTwiss()
+    twiss = generator_twiss()
     line = xt.Line(elements={'rf': xt.Cavity(frequency=400.7e6, voltage=75e6),
                              'high': xt.Cavity(frequency=800e6, voltage=60e6),
                              'nearby': xt.Cavity(frequency=800e6 - .25, voltage=-10e6),
@@ -105,7 +105,7 @@ def test_rf_sum_uses_all_lattice_frequencies_and_counts_each_passage(temp_contex
                              'unused': xt.Cavity()},
                    element_names=['other', 'rf', 'high', 'nearby', 'unused', 'rf'])
     line.particle_ref = xp.Particles(energy0=45.6e9, mass0=xp.ELECTRON_MASS_EV, q0=1.)
-    beam = get_machine_parameters(line, twiss, MODEL, 'z', BEAM_BEAM, collision_ips=twiss.ip_names)
+    beam = get_machine_parameters(line, twiss, model, 'z', beam_beam_settings, collision_ips=twiss.ip_names)
     assert beam['rf_cavities'] == ['other', 'rf', 'high', 'nearby', 'rf']
     assert beam['rf_voltage'] == 30e6 + 75e6 + 60e6 - 10e6 + 75e6
     assert beam['rf_frequency'] == 600e6 and beam['rf_harmonic'] == 181440
@@ -116,14 +116,14 @@ def test_rf_sum_uses_all_lattice_frequencies_and_counts_each_passage(temp_contex
 
 
 def test_108_operating_point_does_not_limit_lattice_frequencies(temp_context_default_func):
-    twiss = GeneratorTwiss()
+    twiss = generator_twiss()
     line = xt.Line(elements={'rf400': xt.Cavity(frequency=400e6, voltage=80e6),
                              'rf600': xt.Cavity(harmonic=181440, voltage=75e6),
                              'trim': xt.Cavity(frequency=600e6, voltage=-5e6),
                              'rf800': xt.Cavity(frequency=800e6, voltage=60e6)},
                    element_names=['rf400', 'rf600', 'trim', 'rf800', 'rf600'])
     line.particle_ref = xp.Particles(energy0=45.6e9, mass0=xp.ELECTRON_MASS_EV, q0=1.)
-    beam = get_machine_parameters(line, twiss, 'LCC_108.4.0', 'z', BEAM_BEAM, collision_ips=twiss.ip_names)
+    beam = get_machine_parameters(line, twiss, 'LCC_108.4.0', 'z', beam_beam_settings, collision_ips=twiss.ip_names)
     assert beam['rf_cavities'] == ['rf400', 'rf600', 'trim', 'rf800', 'rf600']
     assert beam['rf_voltage'] == 285e6
     assert beam['rf_frequency'] == 600e6 and beam['rf_harmonic'] == 181440
@@ -132,7 +132,7 @@ def test_108_operating_point_does_not_limit_lattice_frequencies(temp_context_def
 @pytest.mark.parametrize('use_harmonic', [True, False])
 def test_constructor_beam_cells_use_selected_rf_and_four_ip_means_without_changing_the_line(
         temp_context_default_func, capsys, use_harmonic):
-    twiss = GeneratorTwiss()
+    twiss = generator_twiss()
     twiss.ip_names = ['collision_a', 'collision_b', 'collision_c', 'collision_d']
     line = xt.Line(elements={
         'drift': xt.Drift(length=twiss.line_length),
@@ -156,7 +156,7 @@ def test_constructor_beam_cells_use_selected_rf_and_four_ip_means_without_changi
     # Cell 6 saves the family mapping. This test ring has no magnets.
     expected['metadata']['magnets_by_family'] = {}
 
-    namespace = run_beam_cells(line, twiss, MODEL=MODEL, BEAM_BEAM=dict(BEAM_BEAM, ips=twiss.ip_names),
+    namespace = run_beam_cells(line, twiss, model=model, beam_beam_settings=dict(beam_beam_settings, ips=twiss.ip_names),
                                catalogue=dict(families={}, circuits={}, regions={}))
     reference = namespace['machine_parameters']
     assert reference['beta_star_ips'] == twiss.ip_names
@@ -177,7 +177,7 @@ def test_constructor_beam_cells_use_selected_rf_and_four_ip_means_without_changi
     assert reference['emittance_x'] == twiss.eq_gemitt_x
     assert reference['beamstrahlung_factor'] == 1.0
     assert reference['beambeam_tuneshift_y'] <= .09 * 140 / 143.449594 * (1 + 1e-10)
-    matched = GeneratorTwiss()
+    matched = generator_twiss()
     matched.ip_names = twiss.ip_names
     matched.eq_gemitt_x = 8e-10
     matched.bety = (.001, .002, .003, .008)
@@ -201,49 +201,49 @@ def test_inconsistent_lattice_energy_and_number_of_ips(temp_context_default_func
     line = xt.Line(elements=[])
     line.particle_ref = xp.Particles(energy0=80e9, mass0=xp.ELECTRON_MASS_EV, q0=1.)
     with pytest.raises(ValueError, match='Mode z expects'):
-        get_machine_parameters(line, GeneratorTwiss(), MODEL, 'z', BEAM_BEAM, collision_ips=GeneratorTwiss.ip_names)
+        get_machine_parameters(line, generator_twiss(), model, 'z', beam_beam_settings, collision_ips=generator_twiss.ip_names)
     line.particle_ref = xp.Particles(energy0=45.6e9, mass0=xp.ELECTRON_MASS_EV, q0=1.)
     with pytest.raises(ValueError, match='four collision IPs'):
-        get_machine_parameters(line, GeneratorTwiss(), MODEL, 'z', dict(BEAM_BEAM, ips=GeneratorTwiss.ip_names[:3]))
+        get_machine_parameters(line, generator_twiss(), model, 'z', dict(beam_beam_settings, ips=generator_twiss.ip_names[:3]))
 
 
 def test_machine_parameters_reject_vertical_crossing(temp_context_default_func):
     line = xt.Line(elements={'rf': xt.Cavity(voltage=150e6, frequency=400e6)})
     line.particle_ref = xp.Particles(energy0=45.6e9, mass0=xp.ELECTRON_MASS_EV, q0=1.)
     with pytest.raises(ValueError, match='require horizontal crossing'):
-        get_machine_parameters(line, GeneratorTwiss(), MODEL, 'z', dict(BEAM_BEAM, xing_plane=np.pi/2),
-                               collision_ips=GeneratorTwiss.ip_names)
+        get_machine_parameters(line, generator_twiss(), model, 'z', dict(beam_beam_settings, xing_plane=np.pi/2),
+                               collision_ips=generator_twiss.ip_names)
 
 
 def test_get_machine_parameters_uses_custom_inputs_directly(monkeypatch):
-    twiss = GeneratorTwiss()
+    twiss = generator_twiss()
     line = xt.Line(elements={'rf': xt.Cavity(voltage=150e6, frequency=400e6)})
     line.particle_ref = xp.Particles(energy0=45.6e9, mass0=xp.ELECTRON_MASS_EV, q0=1.)
-    inputs = read_yaml(machine_parameters_input_path(MODEL, 'z'))
+    inputs = read_yaml(machine_parameters_input_path(model, 'z'))
     inputs['mode_dict']['z']['number of bunches'] = 10_000
 
     def no_yaml(*args):
         pytest.fail('A supplied operating point should be used directly')
 
     monkeypatch.setattr(machine_parameters, 'prepare_beam_inputs', no_yaml)
-    trial = get_machine_parameters(line, twiss, MODEL, 'z', BEAM_BEAM,
+    trial = get_machine_parameters(line, twiss, model, 'z', beam_beam_settings,
                                    collision_ips=twiss.ip_names, inputs=inputs)
     assert trial['bunches_per_beam'] == 10_000
 
 
 def test_get_machine_parameters_reads_existing_yaml_once_per_call(tmp_path, monkeypatch, mocker):
-    twiss = GeneratorTwiss()
+    twiss = generator_twiss()
     line = xt.Line(elements={'rf': xt.Cavity(voltage=150e6, frequency=400e6)})
     line.particle_ref = xp.Particles(energy0=45.6e9, mass0=xp.ELECTRON_MASS_EV, q0=1.)
-    inputs = read_yaml(machine_parameters_input_path(MODEL, 'z'))
-    monkeypatch.setattr(lattice_io, 'MODEL_DEFINITIONS_ROOT', tmp_path)
-    path = machine_parameters_input_path(MODEL, 'z')
-    reads = mocker.spy(lattice_io, 'read_yaml')
+    inputs = read_yaml(machine_parameters_input_path(model, 'z'))
+    monkeypatch.setattr(paths, 'model_definitions_root', tmp_path)
+    path = machine_parameters_input_path(model, 'z')
+    reads = mocker.spy(machine_parameters, 'read_yaml')
 
     for bunches in (10_000, 11_000):
         inputs['mode_dict']['z']['number of bunches'] = bunches
-        lattice_io.write_yaml(path, inputs)
-        beam = get_machine_parameters(line, twiss, MODEL, 'z', BEAM_BEAM, collision_ips=twiss.ip_names)
+        paths.write_yaml(path, inputs)
+        beam = get_machine_parameters(line, twiss, model, 'z', beam_beam_settings, collision_ips=twiss.ip_names)
         reads.assert_called_once_with(path)
         assert beam['bunches_per_beam'] == bunches
         reads.reset_mock()
@@ -254,7 +254,7 @@ def test_get_machine_parameters_reads_existing_yaml_once_per_call(tmp_path, monk
     ('model-b', 800e6, 242400),
 ])
 def test_rf_frequency_and_harmonic_come_from_operating_point(temp_context_default_func, tag, nominal_frequency, harmonic):
-    twiss = GeneratorTwiss()
+    twiss = generator_twiss()
     line = xt.Line(elements={'rf_a': xt.Cavity(frequency=400e6, voltage=50e6),
                              'rf_b': xt.Cavity(frequency=800e6, voltage=90e6)},
                    element_names=['rf_a', 'rf_b', 'rf_a'])
@@ -262,7 +262,7 @@ def test_rf_frequency_and_harmonic_come_from_operating_point(temp_context_defaul
     # Supply the H operating point in memory so testing another tag never installs its files.
     point = {'mode': 'h', 'energy': 120., 'coupling': .0006, 'number of bunches': 376,
              'rf_freq': nominal_frequency, 'h': harmonic, 'xi_y_max': .11 * 8 / 7.6669, 'bs_lengthening': 1.}
-    beam = get_machine_parameters(line, twiss, tag, 'h', BEAM_BEAM, collision_ips=twiss.ip_names,
+    beam = get_machine_parameters(line, twiss, tag, 'h', beam_beam_settings, collision_ips=twiss.ip_names,
                                  inputs={'mode_dict': {'h': point}})
     assert beam['rf_cavities'] == ['rf_a', 'rf_b', 'rf_a']
     assert beam['rf_voltage'] == 190e6
@@ -292,7 +292,7 @@ def test_constructor_installs_zero_strength_lenses_at_selected_ips(collisions, c
                 bunch_length=.015, bunch_population=2e11)
     ns = settings_namespace()
     ns.update(line=line, matched_beam_parameters=beam, catalogue=dict(families={}, circuits={}, regions={}))
-    ns['BEAM_BEAM'].update(collisions=collisions, ips=ips[::-1])
+    ns['beam_beam_settings'].update(collisions=collisions, ips=ips[::-1])
     run_cells(ns, 6, 15)
     output = capsys.readouterr().out
     assert ('reversed-line approximation' in output) == collisions
@@ -303,11 +303,11 @@ def test_constructor_installs_zero_strength_lenses_at_selected_ips(collisions, c
         assert list(line.element_names) == list(elements)
     table = line.get_table()
     assert set(table.env_name[table.element_type == 'BeamBeamBiGaussian3D']) == set(names)
-    for ip, name in zip(ns['BEAM_BEAM']['ips'], names):
+    for ip, name in zip(ns['beam_beam_settings']['ips'], names):
         assert table['s', name] == pytest.approx(table['s', ip], abs=1e-10)
         lens = line[name]
         assert lens.scale_strength == 0. and lens.other_beam_q0 == -1.
-        assert lens.num_slices_other_beam == ns['BEAM_BEAM']['num_slices']
+        assert lens.num_slices_other_beam == ns['beam_beam_settings']['num_slices']
         assert sum(lens.slices_other_beam_num_particles) == pytest.approx(beam['bunch_population'])
     after = line.twiss(method='6d')
     for tune in ('qx', 'qy', 'qs'):

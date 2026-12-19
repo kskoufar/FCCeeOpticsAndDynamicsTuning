@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import xtrack as xt
 
-from lattice_preparation.errors import ERROR_FAMILY_SWITCHES, disable_error_families
+from lattice_preparation.errors import error_family_switches, disable_error_families
 from lattice_preparation.knobs import strength_knob_record
 from optics_tuning import corr_optics
 from optics_tuning import corr_orbit
@@ -22,7 +22,7 @@ from optics_tuning import corr_chromaticity
 from optics_tuning import corr_second_order_chrom
 
 
-DEFAULT_STEPS_R_MATRIX = dict(dx=1e-8, dpx=1e-9, dy=1e-8, dpy=1e-9, dzeta=1e-7, ddelta=1e-8)
+default_steps_r_matrix = dict(dx=1e-8, dpx=1e-9, dy=1e-8, dpy=1e-9, dzeta=1e-7, ddelta=1e-8)
 
 
 def _silent_log(*args, **kwargs):
@@ -31,7 +31,7 @@ def _silent_log(*args, **kwargs):
 
 
 @dataclass
-class MachineSnapshot:
+class machine_snapshot:
     """Controls and accepted orbit needed to undo an unaccepted error-increase trial.
 
     Twiss tables are retained by reference; correction steps treat them as
@@ -43,7 +43,7 @@ class MachineSnapshot:
     last_accepted_twiss: object
 
 
-class FCCeeCorrection:
+class fccee_correction:
     """Own correction state and execution for a line prepared by 001.
 
     Construction builds seven fixed-response optimizers on the clean machine,
@@ -59,7 +59,7 @@ class FCCeeCorrection:
     correction_errors = (ValueError, RuntimeError, xt.twiss.ClosedOrbitSearchError)
 
     def __init__(self, line, *, reference_twiss, error_strengths=None, intermediate_max_iterations=5,
-                 final_max_iterations=40, optimizer_settings=None, steps_R_matrix=None, log=None):
+                 final_max_iterations=40, optimizer_settings=None, steps_r_matrix=None, log=None):
         # Use the supplied clean reference and shared Twiss settings.
         if 'on_errors' in line.vars or 'on_errors' in line.metadata.get('tuning_errors', {}).get('knobs', ()):
             raise ValueError('This line uses the old on_errors switch. Regenerate its errors '
@@ -70,12 +70,12 @@ class FCCeeCorrection:
         self.log = self._default_log if log is None else log
         optimizer_settings = optimizer_settings or {}
         second_order_settings = (optimizer_settings.get('second_order_chrom')
-                                 or corr_second_order_chrom.DEFAULT_SECOND_ORDER_CHROM_SETTINGS)
+                                 or corr_second_order_chrom.default_second_order_chrom_settings)
         self.delta_chrom = second_order_settings.delta_chrom
         self.stats = dict(calls=0, seconds=0.0, orbit_calls=0, orbit_seconds=0.0)
-        if steps_R_matrix is None:
-            steps_R_matrix = DEFAULT_STEPS_R_MATRIX
-        self.steps_r_matrix = steps_R_matrix.copy()
+        if steps_r_matrix is None:
+            steps_r_matrix = default_steps_r_matrix
+        self.steps_r_matrix = steps_r_matrix.copy()
         self.log('Preparing correction responses')
         twiss_kwargs = dict(delta_chrom=self.delta_chrom,
                             steps_R_matrix=self.steps_r_matrix.copy())
@@ -88,7 +88,7 @@ class FCCeeCorrection:
         self.obs_names = list(dict.fromkeys(self.monitor_names + self.ip_names))
 
         # Build all optimizers on the same clean machine.
-        self.error_strengths = {name: float(line[name]) for name in ERROR_FAMILY_SWITCHES
+        self.error_strengths = {name: float(line[name]) for name in error_family_switches
                                 if name in line.vars}
         if error_strengths is not None:
             unknown = error_strengths.keys() - self.error_strengths.keys()
@@ -335,7 +335,7 @@ class FCCeeCorrection:
     def snapshot(self):
         """Capture every control that an error-increase trial can change, without tracking."""
         values = self.line.vars.val
-        return MachineSnapshot(
+        return machine_snapshot(
             knob_values={name: float(values[name]) for name in self.control_names},
             error_fraction=self.error_fraction,
             last_accepted_twiss=self.last_accepted_twiss,
@@ -455,20 +455,20 @@ def ideal_knob_settings(line):
     # An older prepared line can also record a switch for its nominal magnet excitations.
     settings = {name: 0. for group, name in switches.items()
                 if group != 'nonlinear' and name is not None and name in line.vars}
-    settings.update({name: 0. for name in ERROR_FAMILY_SWITCHES if name in line.vars})
+    settings.update({name: 0. for name in error_family_switches if name in line.vars})
     settings.update(_zero_local_trims(circuits, switchless_only=True))
     settings.update(nominal_family_settings(circuits))
     return settings
 
 
-def prepare_reference(line, *, delta_chrom=2e-4, steps_R_matrix=None):
+def prepare_reference(line, *, delta_chrom=2e-4, steps_r_matrix=None):
     """Return the clean chromatic Twiss and preserve the study's error family settings.
 
     Reset correction trims to the prepared working point. Error families
     are disabled for this Twiss, then restored for the caller.
     """
-    if steps_R_matrix is None:
-        steps_R_matrix = DEFAULT_STEPS_R_MATRIX
+    if steps_r_matrix is None:
+        steps_r_matrix = default_steps_r_matrix
     circuits = line.metadata['correction_knobs']
     line.set(_zero_local_trims(circuits))
     # Older prepared lines can carry a shared IP offset under this switch.
@@ -476,12 +476,12 @@ def prepare_reference(line, *, delta_chrom=2e-4, steps_R_matrix=None):
     if ip_switch is not None:
         line[ip_switch] = 0.
     line.set(nominal_family_settings(circuits))
-    strengths = {name: float(line[name]) for name in ERROR_FAMILY_SWITCHES if name in line.vars}
+    strengths = {name: float(line[name]) for name in error_family_switches if name in line.vars}
     disable_error_families(line)
     try:
         return line.twiss(
             method='4d', delta0=0., chrom=True, radiation_integrals=False,
             co_guess=dict(x=0, px=0, y=0, py=0, zeta=0, delta=0),
-            delta_chrom=delta_chrom, steps_R_matrix=steps_R_matrix.copy())
+            delta_chrom=delta_chrom, steps_R_matrix=steps_r_matrix.copy())
     finally:
         line.vars.update(strengths)

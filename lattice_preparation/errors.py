@@ -39,19 +39,11 @@ import numpy as np
 import xtrack as xt
 from scipy.constants import c
 
-# The correction workflow imports this package; VS Code cells import from this folder.
-if __package__:
-    from .circuits_and_families import (
-        MAGNET_CATEGORIES, UNCATALOGUED, _inventory, preparation_table, has_installed_field_errors,
-        main_field, main_order_error, remember_main_field, main_field_expression,
-        nominal_component_name, _capture_field_expression)
-    from .knobs import _custom_layers, _has_additive_knob, knob_magnet_groups
-else:
-    from circuits_and_families import (
-        MAGNET_CATEGORIES, UNCATALOGUED, _inventory, preparation_table, has_installed_field_errors,
-        main_field, main_order_error, remember_main_field, main_field_expression,
-        nominal_component_name, _capture_field_expression)
-    from knobs import _custom_layers, _has_additive_knob, knob_magnet_groups
+from .circuits_and_families import (
+    magnet_categories, uncatalogued, _inventory, preparation_table, has_installed_field_errors,
+    main_field, main_order_error, remember_main_field, main_field_expression,
+    nominal_component_name, _capture_field_expression)
+from .knobs import _custom_layers, _has_additive_knob, knob_magnet_groups
 
 
 def truncated_normal(rng, truncation):
@@ -114,7 +106,7 @@ def _alignment_scales(shift=1., roll=1.):
                                   ('roll', roll, {'rad': 1., 'urad': 1e-6})]:
         if isinstance(value, str):
             value = old_units.get(value, value)  # Some YAML readers also return '1e-6' as text.
-        message = f'ALIGNMENT_UNITS.{key} must be a positive finite conversion factor'
+        message = f'alignment_units.{key} must be a positive finite conversion factor'
         try:
             scale = float(value)
         except (TypeError, ValueError, OverflowError):
@@ -150,7 +142,7 @@ def _check_keys(settings, allowed, location):
 def _check_error_settings(settings, location, *, field):
     """Check supplied settings before defaults or overrides take effect."""
     if field:
-        _check_keys(settings, FIELD_SETTINGS, location)
+        _check_keys(settings, default_field_settings, location)
     for key, value in settings.items():
         if key == 'random_sigma':
             check_random_sigma(value, f'{location}.random_sigma')
@@ -190,12 +182,12 @@ def _statistical_parameters(defaults, overrides, alignment_scales):
     return parameters
 
 
-_SELECTION_KEYS = {'elements', 'families', 'circuits', 'magnet_categories', 'family_pattern', 'name'}
+_selection_keys = {'elements', 'families', 'circuits', 'magnet_categories', 'family_pattern', 'name'}
 
 
 def _check_categories(categories, magnets_by_family, assignments):
     """Check category names against the lattice mapping, known categories and earlier installations."""
-    unknown = set(categories) - MAGNET_CATEGORIES
+    unknown = set(categories) - magnet_categories
     unknown.discard('selected')  # Directly selected magnets without a mapped category.
     if unknown:
         # A user mapping or an earlier installation may define additional categories.
@@ -225,7 +217,7 @@ def select_error_elements(definition, magnets_by_family, assignments):
         pattern = re.compile(definition['family_pattern'])
         matching_elements = set()
         for family, rows in magnets_by_family.items():
-            if family not in (None, UNCATALOGUED) and pattern.fullmatch(family):
+            if family not in (None, uncatalogued) and pattern.fullmatch(family):
                 for row in rows:
                     matching_elements.update(row['elements'])
         names = [name for name in names if name in matching_elements]
@@ -294,8 +286,8 @@ def check_integrated(value, setting):
         raise ValueError(f'{setting} must be true, false or null (unquoted), got {value!r}')
 
 
-FIELD_SETTINGS = dict(error_category='relative', reference='initial', units=None,
-                      reference_radius=None, B_ref=None, integrated=None, truncation=None,
+default_field_settings = dict(error_category='relative', reference='initial', units=None,
+                      reference_radius=None, b_ref=None, integrated=None, truncation=None,
                       systematic=0., random_sigma=0., switch=None,
                       systematic_sign='constant', reference_frame='line')
 
@@ -307,11 +299,11 @@ def field_terms(description, error_type, reference_radius, truncation, defaults=
     units/ratios. A model recipe can explicitly override these defaults.
     """
     kind, _, _, _ = _parse_field_error_type(error_type)
-    base = dict(FIELD_SETTINGS, error_type=error_type, definition=None, name=None,
+    base = dict(default_field_settings, error_type=error_type, definition=None, name=None,
                 units='fraction' if kind in ('a', 'b') else 'native',
                 reference_radius=reference_radius, truncation=truncation)
-    if defaults and defaults.keys() - FIELD_SETTINGS.keys():
-        raise KeyError(f'Unknown field defaults: {defaults.keys() - FIELD_SETTINGS.keys()}')
+    if defaults and defaults.keys() - default_field_settings.keys():
+        raise KeyError(f'Unknown field defaults: {defaults.keys() - default_field_settings.keys()}')
     base.update(defaults or {})
     descriptions = description if isinstance(description, list) else [description]
     terms = []
@@ -340,12 +332,12 @@ def field_terms(description, error_type, reference_radius, truncation, defaults=
         if term['reference_frame'] not in ('line', 'aperture_2_clockwise'):
             raise ValueError("reference_frame must be 'line' or 'aperture_2_clockwise'")
         if term['reference_frame'] == 'aperture_2_clockwise':
-            if kind not in ('b', 'a') or term['error_category'] != 'relative' or term['B_ref'] is not None:
-                raise ValueError('aperture_2_clockwise requires relative bN/aN without B_ref')
+            if kind not in ('b', 'a') or term['error_category'] != 'relative' or term['b_ref'] is not None:
+                raise ValueError('aperture_2_clockwise requires relative bN/aN without b_ref')
             if term['systematic_sign'] != 'constant':
                 raise ValueError('Do not combine aperture_2_clockwise with alternating_arcs')
-        if term['error_category'] == 'absolute' and kind in ('a', 'b') and term['B_ref'] is None:
-            raise ValueError('Absolute bN/aN errors need B_ref')
+        if term['error_category'] == 'absolute' and kind in ('a', 'b') and term['b_ref'] is None:
+            raise ValueError('Absolute bN/aN errors need b_ref')
         terms.append(term)
     return terms
 
@@ -372,9 +364,9 @@ def _resolve_field_groups(selections, magnets, field_settings, truncation):
     """Build each magnet's harmonic terms, using the recipe entry index to distinguish contributions."""
     fields = {name: {} for name in magnets}
     for index, (definition, names) in enumerate(selections):
-        location = f'FIELD_ERRORS[{index}]'
+        location = f'field_errors[{index}]'
         settings = {key: value for key, value in definition.items()
-                    if key not in _SELECTION_KEYS and key != 'harmonics'}
+                    if key not in _selection_keys and key != 'harmonics'}
         _check_error_settings(settings, location, field=True)
         _check_component_settings(definition['harmonics'], f'{location}.harmonics', field=True)
         common = {**field_settings, **settings}
@@ -397,26 +389,26 @@ def _resolve_field_groups(selections, magnets, field_settings, truncation):
     return fields
 
 
-def _resolve_misalignment_groups(selections, magnet_names, source='MAGNET_MISALIGNMENT_ERRORS'):
+def _resolve_misalignment_groups(selections, magnet_names, source='magnet_misalignment_errors'):
     """Expand the same list/selection format to per-element displacement terms."""
     alignments = {name: {} for name in magnet_names}
     for index, (definition, names) in enumerate(selections):
-        allowed = _SELECTION_KEYS | {'axes'}
-        if source == 'MAGNET_MISALIGNMENT_ERRORS':
+        allowed = _selection_keys | {'axes'}
+        if source == 'magnet_misalignment_errors':
             allowed.add('relative_to')
-        if source == 'MAGNETIC_CENTRE_ERRORS':
+        if source == 'magnetic_centre_errors':
             allowed.add('reference_frame')
         _check_keys(definition, allowed, f'{source}[{index}]')
         axes = definition['axes']
         _check_component_settings(axes, f'{source}[{index}].axes')
-        if source == 'MAGNETIC_CENTRE_ERRORS':
+        if source == 'magnetic_centre_errors':
             # Keep the two transverse draw slots, including an omitted zero axis.
             axes = {'shift_x': {}, 'shift_y': {}, **axes}
         for name in names:
             for axis, values in axes.items():
                 term = {'systematic': 0., 'random_sigma': 0., **values,
                         'definition': index, 'name': definition.get('name')}
-                if source == 'MAGNETIC_CENTRE_ERRORS':
+                if source == 'magnetic_centre_errors':
                     term['reference_frame'] = definition.get('reference_frame', 'line')
                 alignments[name].setdefault(axis, []).append(term)
     return alignments
@@ -718,7 +710,7 @@ def _select_bpms(entries, table, parents, excluded, magnets_by_family, assignmen
             bpms.append(name)
     if not isinstance(entries, list):
         # Older recipes give the same readout widths to every BPM.
-        _check_component_settings(entries, 'BPM_READOUT_ERRORS')
+        _check_component_settings(entries, 'bpm_readout_errors')
         return bpms, {}, [dict(name=None, count=len(bpms))]
 
     # Entries may select a BPM, its parent quadrupole, or a quadrupole family.
@@ -736,7 +728,7 @@ def _select_bpms(entries, table, parents, excluded, magnets_by_family, assignmen
         selections.append((entry, quads))
         selected_quads.update(quads)
     bpms = [name for name in bpms if name.removeprefix('bpm_') in selected_quads]
-    parameters = _resolve_misalignment_groups(selections, selected_quads, source='BPM_READOUT_ERRORS')
+    parameters = _resolve_misalignment_groups(selections, selected_quads, source='bpm_readout_errors')
     return bpms, parameters, _selection_counts(selections)
 
 
@@ -764,7 +756,7 @@ def _check_element_overrides(overrides, parents):
         if unknown:
             raise KeyError(f'Unknown error source for {name}: {unknown}')
         for source, components in settings.items():
-            location = f'ELEMENT_ERROR_OVERRIDES[{name!r}].{source}'
+            location = f'element_error_overrides[{name!r}].{source}'
             _check_component_settings(components, location, field=(source == 'field'))
 
 
@@ -776,24 +768,24 @@ def sample_errors(line, error_definitions, magnets_by_family, seed=12345, *,
     For an SSS the sextupole sample is its residual relative to the quadrupole.
     Alignment-only recipes need no field settings or reference radius.
     For aperture_2_clockwise entries, pass the magnet_bore_mapping prepared for this line.
-    recipe_name labels the samples in the prepared line when the recipe has no SOURCE entry.
+    recipe_name labels the samples in the prepared line when the recipe has no source entry.
     """
-    if error_definitions.get('ADDITIONAL_MISALIGNMENTS'):
-        raise ValueError('Move ADDITIONAL_MISALIGNMENTS entries to MAGNET_MISALIGNMENT_ERRORS')
+    if error_definitions.get('additional_misalignments'):
+        raise ValueError('Move additional_misalignments entries to magnet_misalignment_errors')
     _check_keys(error_definitions, {
-        'SOURCE', 'TRUNCATION', 'ALIGNMENT_UNITS', 'FIELD_ERROR_DEFAULTS', 'FIELD_ERRORS',
-        'MAGNET_MISALIGNMENT_ERRORS', 'GIRDER_MISALIGNMENT_ERRORS', 'MAGNETIC_CENTRE_ERRORS',
-        'BPM_READOUT_ERRORS', 'ELEMENT_ERROR_OVERRIDES', 'EXCLUDED_ELEMENTS',
-        'SKEW_TRIM_COIL_INDUCED_ERRORS', 'SEXTUPOLE_TRIM_RESPONSE',
-        'ADDITIONAL_MISALIGNMENTS', 'CORRECTOR_INDUCED_FIELDS'}, 'Error recipe')
-    field_settings = error_definitions.get('FIELD_ERROR_DEFAULTS') or {}
-    _check_error_settings(field_settings, 'FIELD_ERROR_DEFAULTS', field=True)
-    truncation = error_definitions['TRUNCATION']
-    check_truncation(truncation, 'TRUNCATION')
-    alignment_scales = _alignment_scales(**error_definitions.get('ALIGNMENT_UNITS', {}))
+        'source', 'truncation', 'alignment_units', 'field_error_defaults', 'field_errors',
+        'magnet_misalignment_errors', 'girder_misalignment_errors', 'magnetic_centre_errors',
+        'bpm_readout_errors', 'element_error_overrides', 'excluded_elements',
+        'skew_trim_coil_induced_errors', 'sextupole_trim_response',
+        'additional_misalignments', 'corrector_induced_fields'}, 'Error recipe')
+    field_settings = error_definitions.get('field_error_defaults') or {}
+    _check_error_settings(field_settings, 'field_error_defaults', field=True)
+    truncation = error_definitions['truncation']
+    check_truncation(truncation, 'truncation')
+    alignment_scales = _alignment_scales(**error_definitions.get('alignment_units', {}))
     table = preparation_table(line)
     parents = {name: parent or name for name, parent in zip(table.env_name, table.parent_name)}
-    excluded = {parents.get(name, name) for name in error_definitions.get('EXCLUDED_ELEMENTS', [])}
+    excluded = {parents.get(name, name) for name in error_definitions.get('excluded_elements', [])}
     assignments = _by_element(magnets_by_family)
     previous = line.metadata.get('tuning_errors', {})
     for name, record in previous.get('magnets', {}).items():
@@ -801,11 +793,11 @@ def sample_errors(line, error_definitions, magnets_by_family, seed=12345, *,
     # Keep each recipe entry with its selected magnets, in YAML order.
     selected = set()
     # Legacy category dictionaries retain their inherited horizontal arc signs.
-    centre_definitions = error_definitions.get('MAGNETIC_CENTRE_ERRORS', {})
+    centre_definitions = error_definitions.get('magnetic_centre_errors', {})
     legacy_centres = isinstance(centre_definitions, dict)
-    selection_sources = ['MAGNET_MISALIGNMENT_ERRORS', 'FIELD_ERRORS']
+    selection_sources = ['magnet_misalignment_errors', 'field_errors']
     if not legacy_centres:
-        selection_sources.append('MAGNETIC_CENTRE_ERRORS')
+        selection_sources.append('magnetic_centre_errors')
     selections = {}
     for key in selection_sources:
         selections[key] = _select_magnet_prescriptions(
@@ -813,26 +805,26 @@ def sample_errors(line, error_definitions, magnets_by_family, seed=12345, *,
         for _, members in selections[key]:
             selected.update(members)
 
-    girder_defaults = error_definitions.get('GIRDER_MISALIGNMENT_ERRORS', {})
+    girder_defaults = error_definitions.get('girder_misalignment_errors', {})
     relative_sextupoles = set()
-    for entry, names in selections['MAGNET_MISALIGNMENT_ERRORS']:
+    for entry, names in selections['magnet_misalignment_errors']:
         if 'relative_to' not in entry:
             continue
         if entry['relative_to'] != 'arc_quadrupole' or any(
                 assignments.get(name, {}).get('category') != 'arc_sextupole' for name in names):
             raise ValueError('Only arc_sextupole can use relative_to: arc_quadrupole')
         if girder_defaults:
-            raise ValueError('SSS alignment already includes the support motion. Remove GIRDER_MISALIGNMENT_ERRORS.')
+            raise ValueError('SSS alignment already includes the support motion. Remove girder_misalignment_errors.')
         relative_sextupoles.update(names)
-    bpm_defaults = error_definitions.get('BPM_READOUT_ERRORS', {})
+    bpm_defaults = error_definitions.get('bpm_readout_errors', {})
     centre_defaults = centre_definitions if legacy_centres else {}
-    overrides = error_definitions.get('ELEMENT_ERROR_OVERRIDES', {})
+    overrides = error_definitions.get('element_error_overrides', {})
 
     if girder_defaults:
-        _check_component_settings(girder_defaults, 'GIRDER_MISALIGNMENT_ERRORS')
+        _check_component_settings(girder_defaults, 'girder_misalignment_errors')
     _check_categories(centre_defaults, magnets_by_family, assignments)
     for category, axes in centre_defaults.items():
-        _check_component_settings(axes, f'MAGNETIC_CENTRE_ERRORS.{category}')
+        _check_component_settings(axes, f'magnetic_centre_errors.{category}')
 
     if girder_defaults:
         selected.update(name for name, row in assignments.items()
@@ -853,13 +845,13 @@ def sample_errors(line, error_definitions, magnets_by_family, seed=12345, *,
         for name in group['names']:
             group_by_name[name] = group
     field_defaults = _resolve_field_groups(
-        selections['FIELD_ERRORS'], group_by_name, field_settings, truncation)
+        selections['field_errors'], group_by_name, field_settings, truncation)
     misalignment_defaults = _resolve_misalignment_groups(
-        selections['MAGNET_MISALIGNMENT_ERRORS'], group_by_name)
+        selections['magnet_misalignment_errors'], group_by_name)
     centre_parameters = {}
     if not legacy_centres:
         centre_parameters = _resolve_misalignment_groups(
-            selections['MAGNETIC_CENTRE_ERRORS'], group_by_name, source='MAGNETIC_CENTRE_ERRORS')
+            selections['magnetic_centre_errors'], group_by_name, source='magnetic_centre_errors')
 
     # An individual override can request alternating systematic signs between arcs.
     need_arc_signs = False
@@ -963,14 +955,14 @@ def sample_errors(line, error_definitions, magnets_by_family, seed=12345, *,
     if centre_defaults:
         centres_by_category = Counter(record['category'] for record in records.values()
                                       if 'magnetic_centre' in record)
-        selection_counts['MAGNETIC_CENTRE_ERRORS'] = [
+        selection_counts['magnetic_centre_errors'] = [
             dict(name=category, count=centres_by_category[category]) for category in centre_defaults]
     if girder_defaults:
-        selection_counts['GIRDER_MISALIGNMENT_ERRORS'] = [dict(name=None, count=len(girder_records))]
+        selection_counts['girder_misalignment_errors'] = [dict(name=None, count=len(girder_records))]
     if bpm_counts:
-        selection_counts['BPM_READOUT_ERRORS'] = bpm_counts
+        selection_counts['bpm_readout_errors'] = bpm_counts
 
-    recipe = dict(source=error_definitions.get('SOURCE', recipe_name), seed=seed,
+    recipe = dict(source=error_definitions.get('source', recipe_name), seed=seed,
                   reference_radius_m=field_settings.get('reference_radius'), gaussian_cut=truncation)
     return dict(
         **recipe, recipe=recipe,
@@ -1077,8 +1069,8 @@ def _check_field_references(line, sampled_errors):
             raise ValueError(f'No saved nominal field for {name!r}; reload the nominal model before adding relative errors')
 
 
-STATIC_ERROR_FAMILY_SWITCHES = ('on_error_alignment', 'on_error_field', 'on_error_bpm')
-ERROR_FAMILY_SWITCHES = (*STATIC_ERROR_FAMILY_SWITCHES, 'on_error_girder', 'on_error_survey')
+static_error_family_switches = ('on_error_alignment', 'on_error_field', 'on_error_bpm')
+error_family_switches = (*static_error_family_switches, 'on_error_girder', 'on_error_survey')
 
 
 def error_knob_names(line):
@@ -1091,7 +1083,7 @@ def error_knob_names(line):
 
 def disable_error_families(line):
     """Set the installed family switches to zero for nominal optics, preserving the sampled errors."""
-    for switch in ERROR_FAMILY_SWITCHES:
+    for switch in error_family_switches:
         if switch in line.vars:
             line[switch] = 0.
 
@@ -1353,8 +1345,8 @@ def _element_length(line, name):
 
 
 def field_reference(term):
-    """Choose the reference; external B_ref applies only to bN/aN inputs."""
-    if term['error_type'].startswith(('b', 'a')) and term['B_ref'] is not None:
+    """Choose the reference; external b_ref applies only to bN/aN inputs."""
+    if term['error_type'].startswith(('b', 'a')) and term['b_ref'] is not None:
         return 'external'
     if term['error_category'] == 'absolute':
         return 'absolute'
@@ -1367,7 +1359,7 @@ def _field_conversion_radius(term, main_order):
     if radius is not None or term['error_type'].startswith('k'):
         return radius
     _, _, _, order = _parse_field_error_type(term['error_type'])
-    reference_order = 0 if term['B_ref'] is not None else main_order
+    reference_order = 0 if term['b_ref'] is not None else main_order
     if order == reference_order:
         return 1.  # The radius is raised to the zeroth power in this conversion.
     raise ValueError(f"{term['error_type']} needs reference_radius in metres "
@@ -1375,13 +1367,13 @@ def _field_conversion_radius(term, main_order):
 
 
 def external_field_rigidity(line):
-    """Signed beam rigidity [T m] used to convert an external B_ref."""
+    """Signed beam rigidity [T m] used to convert an external b_ref."""
     particle = line.particle_ref
     if particle is not None and particle.q0 != 0 and particle.p0c[0] > 0:
         rigidity = float(particle.p0c[0]) / c / float(particle.q0)
         if rigidity != 0 and isfinite(rigidity):
             return rigidity
-    raise ValueError('B_ref field errors require a reference particle with positive momentum '
+    raise ValueError('b_ref field errors require a reference particle with positive momentum '
                      'and nonzero charge giving a finite, nonzero magnetic rigidity')
 
 
@@ -1402,7 +1394,7 @@ def field_error_coefficients(line, name, term, main_order, initial):
     """Convert a prepared term to relative-array or integrated-array coefficients.
 
     Live and initial references use the same design component. Live references
-    follow the nominal main excitation. Absolute terms and external B_ref
+    follow the nominal main excitation. Absolute terms and external b_ref
     do not require nonzero nominal excitation.
     """
     kind, normal_skew, _, order = _parse_field_error_type(term['error_type'])
@@ -1433,7 +1425,7 @@ def field_error_coefficients(line, name, term, main_order, initial):
         length = 1. if integrated else _element_length(line, name)
         if kind in ('a', 'b'):
             brho = external_field_rigidity(line)
-            factor = term['B_ref'] * factorial(order) / (brho * radius**order)
+            factor = term['b_ref'] * factorial(order) / (brho * radius**order)
         else:
             factor = 1.
         fixed = scale * term['systematic'] * factor * length
@@ -1539,25 +1531,25 @@ def _prepare_main_fields(line, magnets):
     return main_fields, live_multipole_fields
 
 
-_FIELD_SETTING_NAMES = {
+_field_setting_names = {
     'definition': 'prescription_index',
     'name': 'prescription_name',
     'error_type': 'harmonic',
     'reference_radius': 'reference_radius_m',
 }
-_FIELD_INPUT_NAMES = {new: old for old, new in _FIELD_SETTING_NAMES.items()}
+_field_input_names = {new: old for old, new in _field_setting_names.items()}
 
 
 def field_setting_record(setting):
     """Use the current metadata names for a sampled term or an older saved setting."""
-    return {_FIELD_SETTING_NAMES.get(key, key): value for key, value in setting.items()}
+    return {_field_setting_names.get(key, key): value for key, value in setting.items()}
 
 
 def _field_input(setting):
     """Keep the existing field calculation and Python summary names."""
     if 'harmonic' not in setting:
         return setting
-    return {_FIELD_INPUT_NAMES.get(key, key): value for key, value in setting.items()}
+    return {_field_input_names.get(key, key): value for key, value in setting.items()}
 
 
 def _field_setting_key(setting):
@@ -1623,7 +1615,7 @@ def _field_term(metadata, record):
 def install_magnet_field_errors(line, sampled_errors):
     """Add sampled harmonics and record their installed strengths on each magnet.
 
-    The recipe selects a live or initial main strength, an external B_ref, or an absolute normalized strength.
+    The recipe selects a live or initial main strength, an external b_ref, or an absolute normalized strength.
     Call get_field_error_summary(line) to inspect the installed contributions.
     """
     _check_field_references(line, sampled_errors)
@@ -1841,27 +1833,27 @@ def _trim_excitation(line, name, excitation=None):
     return main, length
 
 
-_TRIM_TARGETS = {'b1': ('knl', 0, 'on_error_field_k0'),
+_trim_targets = {'b1': ('knl', 0, 'on_error_field_k0'),
                  'a4': ('ksl', 3, 'on_error_field_k3s')}
 
 
 def _trim_coefficients(line, prefix, family, fits, current, main, length, rigidity, limit):
     """Evaluate the bounded relative coefficients for this magnet's trim current."""
     u = line.functions[prefix + '_current'](line.ref[current])
-    G = line.functions.abs(rigidity * main / (2 * length))
+    gradient = line.functions.abs(rigidity * main / (2 * length))
     # ceil(G) distinguishes exactly zero from every positive field.
-    zero_main = line.functions[prefix + '_zero'](1 - line.functions.ceil(G))
+    zero_main = line.functions[prefix + '_zero'](1 - line.functions.ceil(gradient))
     for harmonic, fit in fits.items():
         if harmonic == 'b1':
             coefficient = sum(value * u**power for power, value in fit.items())
         else:  # a4
-            coefficient = fit['slope'] * (limit * u) / (G + zero_main) + fit['offset']
+            coefficient = fit['slope'] * (limit * u) / (gradient + zero_main) + fit['offset']
         yield harmonic, (1 - zero_main) * line.functions[f'{prefix}_{family}_{harmonic}'](coefficient)
 
 
 def _prepare_trim_fits(response, families):
     """Read each selected family's b1 and a4 calibration and build its bounded Xsuite response functions."""
-    limit = response['response_current_limit_A']
+    limit = response['response_current_limit_a']
     fits = {}
     clamps = {'current': xt.FunctionPieceWiseLinear(x=[-limit, 0., limit], y=[-1., 0., 1.]),
               'zero': xt.FunctionPieceWiseLinear(x=[0., 1.], y=[0., 1.])}
@@ -1894,7 +1886,7 @@ def _trim_calibration(calibration):
 
 def _trim_variable_names(prefix, name, harmonics):
     """Name the current, host excitation and calibrated harmonics for one sextupole."""
-    variables = dict(current_A=f'{prefix}_current_{name}', excitation=f'{prefix}_k2_{name}')
+    variables = dict(current_a=f'{prefix}_current_{name}', excitation=f'{prefix}_k2_{name}')
     for harmonic in harmonics:
         variables[harmonic] = f'{prefix}_{harmonic}_{name}'
     return variables
@@ -1921,7 +1913,7 @@ def compact_trim_model(model):
     if 'variable_prefix' in model or not model.get('elements'):
         return model
     first = model['elements'][0]
-    prefix, separator, _ = first.get('current_A', '').partition('_current_')
+    prefix, separator, _ = first.get('current_a', '').partition('_current_')
     if not separator:
         return model
     compact = model.copy()
@@ -1955,7 +1947,7 @@ def _installed_trim_responses(line, magnets, response, rigidity, fits, clamps):
         match = re.fullmatch(r'trim_error_\d+_(current|b1|a4)_(.+)', key)
         if match and match[2] in selected:
             component, name = match.groups()
-            field = 'current_A' if component == 'current' else component
+            field = 'current_a' if component == 'current' else component
             if name not in installed or installed[name][1].get(field) != key:
                 raise ValueError(f'Skew-trim variable {key} has no matching calibration record for {name}')
     saved = {}
@@ -1967,13 +1959,13 @@ def _installed_trim_responses(line, magnets, response, rigidity, fits, clamps):
         calibration = _trim_calibration(model.get('calibration', {}))
         settings = calibration.get('families', {}).get(family, {})
         harmonics = response['families'][family]['harmonics']
-        common = ('reference_radius', 'skew_gradient_per_ampere', 'response_current_limit_A')
+        common = ('reference_radius', 'skew_gradient_per_ampere', 'response_current_limit_a')
         if (row.get('calibration_family') != family or row.get('knob') != knob or
-                row.get('category') != category or model.get('reference_rigidity_T_m') != rigidity or
+                row.get('category') != category or model.get('reference_rigidity_t_m') != rigidity or
                 any(calibration.get(key) != response[key] for key in common) or
                 settings.get('harmonics') != harmonics):
             raise ValueError(f'Skew-trim calibration or coupling knob conflicts with the saved response for {name}')
-        current = row['current_A']
+        current = row['current_a']
         main, length = _trim_excitation(line, name, row.get('excitation'))
         if current not in line.vars or knob not in line.vars:
             raise ValueError(f'Skew-trim current or coupling knob is missing for {name}')
@@ -1998,10 +1990,10 @@ def _installed_trim_responses(line, magnets, response, rigidity, fits, clamps):
             powers = settings['harmonics']['b1']['coefficients']
             saved_fits['b1'] = {int(power): float(value) for power, value in powers.items()}
         coefficients = _trim_coefficients(line, prefix, family, saved_fits, current,
-                                          main, length, rigidity, response['response_current_limit_A'])
+                                          main, length, rigidity, response['response_current_limit_a'])
         for harmonic, expected in coefficients:
             variable = row.get(harmonic)
-            field, order, switch = _TRIM_TARGETS[harmonic]
+            field, order, switch = _trim_targets[harmonic]
             controls = ('on_error_field', 'on_error_field_systematic',
                         f'on_error_{category}_{harmonic}', switch)
             factor = relative_coefficient(1., order, 2, response['reference_radius'])
@@ -2023,21 +2015,21 @@ def install_sextupole_trim_errors(line, error_definitions, magnets_by_family, *,
     A read-only check can include a planned coupling knob. Installation uses the
     existing individual coupling knobs and creates the field-error switches it needs.
     """
-    if error_definitions.get('CORRECTOR_INDUCED_FIELDS'):
-        raise ValueError('Use SKEW_TRIM_COIL_INDUCED_ERRORS for the sextupole skew-trim calibration')
-    section = 'SKEW_TRIM_COIL_INDUCED_ERRORS'
+    if error_definitions.get('corrector_induced_fields'):
+        raise ValueError('Use skew_trim_coil_induced_errors for the sextupole skew-trim calibration')
+    section = 'skew_trim_coil_induced_errors'
     if section not in error_definitions:
-        section = 'SEXTUPOLE_TRIM_RESPONSE'  # Earlier name for the same calibration.
+        section = 'sextupole_trim_response'  # Earlier name for the same calibration.
     response = error_definitions.get(section)
     if not response:
         return []
     response = _trim_calibration(response)
     magnets = _sextupole_trim_selection(line, response, magnets_by_family,
-                                        error_definitions.get('EXCLUDED_ELEMENTS', []), check_only)
+                                        error_definitions.get('excluded_elements', []), check_only)
     if not magnets:
         return []
 
-    limit = response['response_current_limit_A']
+    limit = response['response_current_limit_a']
     gradient_per_ampere = response['skew_gradient_per_ampere']
     radius = response['reference_radius']
     check_reference_radius(radius, f'{section}.reference_radius')
@@ -2087,7 +2079,7 @@ def install_sextupole_trim_errors(line, error_definitions, magnets_by_family, *,
         element = dict(element_name=name, calibration_family=family, category=category, knob=knob)
         elements.append(element)
         record = dict(element, **_trim_variable_names(prefix, name, fits[family]))
-        current_name = record['current_A']
+        current_name = record['current_a']
         # Capture the host excitation for the fit. Reading k2 through the fitted field would create a cycle.
         excitation = record['excitation']
         k2 = env.ref[name].k2
@@ -2096,7 +2088,7 @@ def install_sextupole_trim_errors(line, error_definitions, magnets_by_family, *,
         env[current_name] = switched_rigidity * _coupling_trim(line, name, knob) / (gradient_per_ampere * length)
         for harmonic, coefficient in _trim_coefficients(line, prefix, family, fits[family], current_name,
                                                         main, length, rigidity, limit):
-            field, order, order_switch = _TRIM_TARGETS[harmonic]
+            field, order, order_switch = _trim_targets[harmonic]
             variable = record[harmonic]
             env[variable] = coefficient
             strength = relative_coefficient(1., order, 2, radius) * env.ref[variable] * main
@@ -2106,14 +2098,14 @@ def install_sextupole_trim_errors(line, error_definitions, magnets_by_family, *,
 
     # Save calibration powers as JSON keys so metadata survives a round trip exactly.
     metadata['sextupole_trim_errors'].append(dict(
-        calibration=calibration, reference_rigidity_T_m=rigidity,
+        calibration=calibration, reference_rigidity_t_m=rigidity,
         variable_prefix=prefix, elements=elements))
     return [records[name] for name in selection_order]
 
 
 def print_trim_selection_counts(error_definitions, trim_summary):
     """Include calibration families with zero connected sextupoles."""
-    for section in ('SKEW_TRIM_COIL_INDUCED_ERRORS', 'SEXTUPOLE_TRIM_RESPONSE'):
+    for section in ('skew_trim_coil_induced_errors', 'sextupole_trim_response'):
         if section in error_definitions:
             counts = Counter(row['calibration_family'] for row in trim_summary)
             for family in (error_definitions[section] or {}).get('families', {}):
@@ -2277,11 +2269,11 @@ def install_static_errors(line, error_definitions, magnets_by_family, magnet_bor
     """Install static errors and optional survey. Return new samples or None for a reused seed."""
     saved = line.metadata.get('tuning_errors', {})
     migrate_installations(saved)
-    source = error_definitions.get('SOURCE', errors_path.name)
+    source = error_definitions.get('source', errors_path.name)
     same_recipe = any(r['source'] == source and r['seed'] == seed
                       for r in saved.get('installations', []))
-    if same_recipe and all(switch in line.vars for switch in STATIC_ERROR_FAMILY_SWITCHES):
-        if bool(saved.get('girders')) != bool(error_definitions.get('GIRDER_MISALIGNMENT_ERRORS')):
+    if same_recipe and all(switch in line.vars for switch in static_error_family_switches):
+        if bool(saved.get('girders')) != bool(error_definitions.get('girder_misalignment_errors')):
             raise ValueError('The saved line uses a different support model. Reload the nominal lattice.')
         print('Reusing the static errors saved with this line.')
         if survey_seed is not None:
@@ -2340,8 +2332,8 @@ def get_bpm_alignment(line):
 
 # Survey-network misalignments
 
-SURVEY_REPOSITORY = 'https://gitlab.cern.ch/be-gm-fp/networkSeeds.git'
-SURVEY_REVISION = '57cc8a82d21ba4aed038ea9b6cdb0a2310e1d6fd'
+survey_repository = 'https://gitlab.cern.ch/be-gm-fp/networkSeeds.git'
+survey_revision = '57cc8a82d21ba4aed038ea9b6cdb0a2310e1d6fd'
 
 
 def get_survey_seed(errors_dir, seed):
@@ -2365,11 +2357,11 @@ def get_survey_seed(errors_dir, seed):
         return path
 
     folder.mkdir(parents=True, exist_ok=True)
-    source = f'{SURVEY_REVISION}:data/5mmStudy/LT50+WIRE180/{filename}'
+    source = f'{survey_revision}:data/5mmStudy/LT50+WIRE180/{filename}'
     with TemporaryDirectory(dir=folder) as temp:
         # A partial clone downloads the file contents only when git show requests this seed.
         subprocess.run(['git', 'clone', '--quiet', '--filter=blob:none', '--no-checkout',
-                        SURVEY_REPOSITORY, temp], check=True)
+                        survey_repository, temp], check=True)
         downloaded = Path(temp) / filename
         with downloaded.open('wb') as output:
             subprocess.run(['git', '-C', temp, 'show', source], stdout=output, check=True)
@@ -2380,12 +2372,12 @@ def get_survey_seed(errors_dir, seed):
     return path
 
 
-# Source: CERN networkSeeds, tools/simulated_placement.py at SURVEY_REVISION.
-# Keep the matrix and Placement class together for comparison with the upstream file.
-M = np.array([[-1.0, 0, 0], [0, 0, 1], [0, 1, 0]])                      # ccs = M @ survey; det +1
+# Source: CERN networkSeeds, tools/simulated_placement.py at survey_revision.
+# Keep the matrix and survey_placement class together for comparison with the upstream file.
+survey_to_ccs = np.array([[-1.0, 0, 0], [0, 0, 1], [0, 1, 0]])                      # ccs = M @ survey; det +1
 
 
-class Placement:
+class survey_placement:
     """Simulated placement with one seed of the survey network. true, est: true and estimated positions of the wall
     references, (N, 3) each [m, CCS]. radius: the fitting radius [m]."""
 
@@ -2402,41 +2394,41 @@ class Placement:
         return cls(v[:, :3] - v[:, 9:] * 1e-3, v[:, :3], radius)
 
     @staticmethod
-    def pose(X, Y, Z, theta, phi, psi):
+    def pose(x, y, z, theta, phi, psi):
         """P of a survey row (the element entrance): P = [[M E, M v], [0, 1]], v = (X, Y, Z), E = Ry(theta) Rx(-phi)
         Rz(psi) (the survey orientation; in xsuite E_matrix, with the columns ex, ey, ez)."""
         (ct, cp, cs), (st, sp, ss) = np.cos([theta, phi, psi]), np.sin([theta, phi, psi])
-        E = (np.array([[ct, 0, st], [0, 1, 0], [-st, 0, ct]]) @ [[1, 0, 0], [0, cp, sp], [0, -sp, cp]]
+        orientation = (np.array([[ct, 0, st], [0, 1, 0], [-st, 0, ct]]) @ [[1, 0, 0], [0, cp, sp], [0, -sp, cp]]
              @ [[cs, -ss, 0], [ss, cs, 0], [0, 0, 1]])
-        return np.block([[M @ E, M @ [[X], [Y], [Z]]], [np.zeros((1, 3)), 1]])
+        return np.block([[survey_to_ccs @ orientation, survey_to_ccs @ [[x], [y], [z]]], [np.zeros((1, 3)), 1]])
 
-    def shift(self, P, centre):
+    def shift(self, pose, centre):
         """S_element of the element with pose P: rigid least-squares fit (Kabsch) estimated -> true of the wall
         references whose true position lies within the fitting radius of the element centre [m, CCS]. The fit is done
         in the element frame."""
         i = np.linalg.norm(self.true - centre, axis=1) <= self.radius
         if i.sum() < 3:
             raise ValueError(f'{i.sum()} wall references within {self.radius} m of {centre}')
-        e, t = ((x[i] - P[:3, 3]) @ P[:3, :3] for x in (self.est, self.true))              # element coordinates
-        U, _, Vt = np.linalg.svd((e - e.mean(0)).T @ (t - t.mean(0)))
-        R = Vt.T @ np.diag([1, 1, np.sign(np.linalg.det(Vt.T @ U.T))]) @ U.T               # a rotation, no mirror
-        return np.block([[R, (t.mean(0) - R @ e.mean(0))[:, None]], [np.zeros((1, 3)), 1]])
+        e, t = ((x[i] - pose[:3, 3]) @ pose[:3, :3] for x in (self.est, self.true))              # element coordinates
+        u, _, vt = np.linalg.svd((e - e.mean(0)).T @ (t - t.mean(0)))
+        rotation = vt.T @ np.diag([1, 1, np.sign(np.linalg.det(vt.T @ u.T))]) @ u.T               # a rotation, no mirror
+        return np.block([[rotation, (t.mean(0) - rotation @ e.mean(0))[:, None]], [np.zeros((1, 3)), 1]])
 
     @staticmethod
-    def to_xsuite(S):
+    def to_xsuite(shift):
         """The six xsuite attributes that stand for the 4x4 matrix S_element = [[R, t], [0, 1]]: the shifts are its
         translation column, t = (shift_x, shift_y, shift_s), and the angles come from its rotation block,
         R = Ry(rot_y_rad) Rx(-rot_x_rad) Rz(rot_s_rad_no_frame). They describe the rigid shift of the element with
         its origin at the entrance."""
-        return dict(shift_x=S[0, 3], shift_y=S[1, 3], shift_s=S[2, 3],                    # the formulas of xtrack
-                    rot_x_rad=np.arctan2(S[1, 2], np.hypot(S[1, 0], S[1, 1])),
-                    rot_y_rad=np.arctan2(S[0, 2], S[2, 2]), rot_s_rad_no_frame=np.arctan2(S[1, 0], S[1, 1]))
+        return dict(shift_x=shift[0, 3], shift_y=shift[1, 3], shift_s=shift[2, 3],                    # the formulas of xtrack
+                    rot_x_rad=np.arctan2(shift[1, 2], np.hypot(shift[1, 0], shift[1, 1])),
+                    rot_y_rad=np.arctan2(shift[0, 2], shift[2, 2]), rot_s_rad_no_frame=np.arctan2(shift[1, 0], shift[1, 1]))
 
 
 def _nominal_survey_geometry(line, elements, element0, theta0):
     """Return design survey frames and body chord centres, excluding existing alignment errors."""
     # A local bend roll can steer the reference trajectory.
-    active_errors = {key: 0. for key in ERROR_FAMILY_SWITCHES
+    active_errors = {key: 0. for key in error_family_switches
                      if key in line.vars and line[key] != 0.}
     with xt._temp_knobs(line, active_errors):
         survey = line.survey(element0=element0, theta0=theta0, include_element_frames=True)
@@ -2480,7 +2472,7 @@ def _survey_placements(line, placement, element0, theta0):
     survey, centres = _nominal_survey_geometry(line, elements, element0, theta0)
     indices = {**elements, **bpms}
     to_ccs = np.eye(4)
-    to_ccs[:3, :3] = M
+    to_ccs[:3, :3] = survey_to_ccs
     poses = {name: to_ccs @ survey.get_frame(i, which='ref_start').matrix
              for name, i in indices.items()}
     supports = {}
@@ -2492,7 +2484,7 @@ def _survey_placements(line, placement, element0, theta0):
         if support not in elements:
             support = name
         if support not in supports:
-            centre = M @ centres[indices[support]]
+            centre = survey_to_ccs @ centres[indices[support]]
             try:
                 supports[support] = placement.shift(poses[support], centre)
             except ValueError as exc:
@@ -2558,7 +2550,7 @@ def install_survey_misalignments(line, seed_file, *, element0='ipa', theta0=None
             return previous
         raise ValueError('This line already has a survey placement. Use a fresh line for another seed or registration.')
 
-    placement = Placement.read_coo(seed_file)
+    placement = survey_placement.read_coo(seed_file)
     elements, bpms = _survey_placements(line, placement, element0, theta0)
 
     # Xsuite copies share nested metadata. Keep BPM connections local to this line.
@@ -2570,7 +2562,7 @@ def install_survey_misalignments(line, seed_file, *, element0='ipa', theta0=None
         for axis, coefficient in values.items():
             _add_alignment(line, name, axis, float(coefficient) * switch)
     _connect_survey_bpms(line, elements, bpms, switch, metadata)
-    metadata['survey'] = dict(file=seed_file.name, sha256=digest, placement_revision=SURVEY_REVISION,
+    metadata['survey'] = dict(file=seed_file.name, sha256=digest, placement_revision=survey_revision,
                               element0=element0, theta0=theta0, radius_m=placement.radius,
                               elements=len(elements), bpms=len(bpms))
     return metadata['survey']

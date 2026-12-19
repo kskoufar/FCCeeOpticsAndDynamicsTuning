@@ -7,7 +7,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 import xtrack as xt
 
-import errors
+from lattice_preparation import errors
 
 
 def write_seed(path, estimated, true):
@@ -22,7 +22,7 @@ def write_seed(path, estimated, true):
     return path
 
 
-WALL_POINTS = np.array([[-3., -2., -5.], [2., 2., -3.], [-3., .5, 6.], [3., -2., 8.]])
+wall_points = np.array([[-3., -2., -5.], [2., 2., -3.], [-3., .5, 6.], [3., -2., 8.]])
 
 
 def test_published_seed_uses_pinned_version_and_stays_available_offline(tmp_path, monkeypatch):
@@ -32,7 +32,7 @@ def test_published_seed_uses_pinned_version_and_stays_available_offline(tmp_path
     filename = f'{prefix}_seed7.coo'
     source = repo / 'data' / '5mmStudy' / prefix / filename
     source.parent.mkdir(parents=True)
-    write_seed(source, WALL_POINTS, WALL_POINTS + [.001, 0., 0.])
+    write_seed(source, wall_points, wall_points + [.001, 0., 0.])
     reviewed = source.read_bytes()
 
     def git(*args):
@@ -44,17 +44,17 @@ def test_published_seed_uses_pinned_version_and_stays_available_offline(tmp_path
     git('add', '.')
     git('commit', '-qm', 'Published seed')
     pinned = git('rev-parse', 'HEAD')
-    write_seed(source, WALL_POINTS, WALL_POINTS + [.002, 0., 0.])
+    write_seed(source, wall_points, wall_points + [.002, 0., 0.])
     git('commit', '-qam', 'Updated seed')
-    monkeypatch.setattr(errors, 'SURVEY_REPOSITORY', repo.as_uri())
-    monkeypatch.setattr(errors, 'SURVEY_REVISION', pinned)
+    monkeypatch.setattr(errors, 'survey_repository', repo.as_uri())
+    monkeypatch.setattr(errors, 'survey_revision', pinned)
 
     folder = tmp_path / 'errors'
     cached = errors.get_survey_seed(folder, seed=7)
     assert cached == folder / filename
     assert cached.read_bytes() == reviewed
 
-    monkeypatch.setattr(errors, 'SURVEY_REPOSITORY', (tmp_path / 'unavailable').as_uri())
+    monkeypatch.setattr(errors, 'survey_repository', (tmp_path / 'unavailable').as_uri())
     assert errors.get_survey_seed(folder, seed=7) == cached
     assert errors.get_survey_seed(folder, seed=source) == source
     assert cached.read_bytes() == reviewed
@@ -75,7 +75,7 @@ def test_survey_moves_bodies_in_six_dimensions_and_preserves_a_vertical_bend(tmp
     nominal = line.survey(**survey_args)
     rotation = Rotation.from_euler('xyz', [.001, -.003, .002]).as_matrix()
     displacement = np.array([.008, -.003, .002])
-    seed = write_seed(tmp_path / 'rigid.coo', WALL_POINTS, WALL_POINTS @ rotation.T + displacement)
+    seed = write_seed(tmp_path / 'rigid.coo', wall_points, wall_points @ rotation.T + displacement)
     record = errors.install_survey_misalignments(line, seed)
     assert record['theta0'] == pytest.approx(heading)
 
@@ -112,7 +112,7 @@ def test_bpm_follows_survey_at_its_own_position_once_and_retains_residuals(tmp_p
     yaw = .001
     rotation = Rotation.from_euler('YXZ', [yaw, 0., roll]).as_matrix()
     displacement = np.array([.005, -.002, 0.])
-    seed = write_seed(tmp_path / 'survey.coo', WALL_POINTS, WALL_POINTS @ rotation.T + displacement)
+    seed = write_seed(tmp_path / 'survey.coo', wall_points, wall_points @ rotation.T + displacement)
     if survey_first:
         errors.install_survey_misalignments(line, seed)
         line = xt.Line.from_dict(line.to_dict())
@@ -120,7 +120,7 @@ def test_bpm_follows_survey_at_its_own_position_once_and_retains_residuals(tmp_p
         survey_only = errors.get_bpm_alignment(line)['bpm_q']
         assert survey_only['shift_x'] == 0.
         assert survey_only['rot_s_rad'] == 0.
-    definitions = dict(TRUNCATION=3., BPM_READOUT_ERRORS=[dict(
+    definitions = dict(truncation=3., bpm_readout_errors=[dict(
         elements=['bpm_q'], axes=dict(shift_x=dict(systematic=20e-6),
                                       shift_y=dict(systematic=-15e-6), rot_s_rad=dict(systematic=.0001)))])
     samples = errors.sample_errors(line, definitions, {})
@@ -151,14 +151,14 @@ def test_sss_survey_adds_one_shared_roll_and_preserves_the_bpm_residual(tmp_path
     line['theta_cross'] = 0.
     mapping = {'Q': [dict(category='arc_quadrupole', elements=['q'])],
                'S': [dict(category='arc_sextupole', elements=['s'])]}
-    recipe = dict(TRUNCATION=2.5, MAGNET_MISALIGNMENT_ERRORS=[
+    recipe = dict(truncation=2.5, magnet_misalignment_errors=[
         dict(elements=['q'], axes=dict(rot_s_rad=dict(systematic=80e-6))),
         dict(elements=['s'], relative_to='arc_quadrupole', axes=dict(rot_s_rad=dict(systematic=-30e-6)))],
-        BPM_READOUT_ERRORS=[dict(elements=['q'], axes=dict(rot_s_rad=dict(systematic=15e-6)))])
+        bpm_readout_errors=[dict(elements=['q'], axes=dict(rot_s_rad=dict(systematic=15e-6)))])
     samples = errors.sample_errors(line, recipe, mapping)
     errors.install_magnet_misalignment_errors(line, samples)
     rotation = Rotation.from_euler('z', .001).as_matrix()
-    seed = write_seed(tmp_path / 'sss.coo', WALL_POINTS, WALL_POINTS @ rotation.T)
+    seed = write_seed(tmp_path / 'sss.coo', wall_points, wall_points @ rotation.T)
     if survey_first:
         errors.install_survey_misalignments(line, seed)
     errors.install_bpm_readout_errors(line, samples)
@@ -182,16 +182,16 @@ def test_shared_girder_transfers_one_rigid_placement_to_its_sextupole(tmp_path, 
                for name, category in [('q', 'arc_quadrupole'), ('s', 'arc_sextupole')]}
     axes = dict(shift_x=dict(systematic=100e-6))
     if sss:
-        recipe = dict(TRUNCATION=3., MAGNET_MISALIGNMENT_ERRORS=[
+        recipe = dict(truncation=3., magnet_misalignment_errors=[
             dict(elements=['q'], axes=axes), dict(elements=['s'], relative_to='arc_quadrupole', axes=axes)])
     else:
-        recipe = dict(TRUNCATION=3., GIRDER_MISALIGNMENT_ERRORS=axes)
+        recipe = dict(truncation=3., girder_misalignment_errors=axes)
     metadata = errors.install_errors(line, recipe, mapping)
     assert metadata['magnets']['s']['relative_to' if sss else 'girder'] == 'q'
     nominal = line.survey(include_element_frames=True)
 
     # A distant wall point influences an independent sextupole fit but lies outside the quad's window.
-    estimated = np.vstack([WALL_POINTS, [0., 0., 53.]])
+    estimated = np.vstack([wall_points, [0., 0., 53.]])
     true = estimated + [.002, -.001, .0005]
     true[-1, 0] += .2
     seed = write_seed(tmp_path / 'support.coo', estimated, true)
@@ -213,7 +213,7 @@ def test_wall_selection_uses_nominal_body_centre_with_a_live_local_shift(tmp_pat
     line['local_x'] = .01
     line.ref['q'].shift_x = line.ref['local_x']
     # This point would enter the 50 m window if the fit used the displaced quad.
-    true = np.vstack([WALL_POINTS, [50.005, 0., .5]])
+    true = np.vstack([wall_points, [50.005, 0., .5]])
     estimated = true - [.001, 0., 0.]
     estimated[-1, 0] += .02
     seed = write_seed(tmp_path / 'edge.coo', estimated, true)
@@ -237,7 +237,7 @@ def test_straight_body_bend_fits_points_around_its_nominal_body(tmp_path, local_
     assert np.linalg.norm(extra_point - trajectory) < 50. < np.linalg.norm(extra_point - body)
 
     # This inconsistent point would affect a fit around the chord of the design trajectory.
-    true = np.vstack([WALL_POINTS, extra_point])
+    true = np.vstack([wall_points, extra_point])
     estimated = true - [.001, -.002, 0.]
     estimated[-1, 0] += .2
     seed = write_seed(tmp_path / 'rbend.coo', estimated, true)
@@ -253,18 +253,18 @@ def test_survey_bpm_keeps_following_an_initially_aligned_parent(tmp_path):
     line = xt.Line(elements={'ipa': xt.Marker(), 'bpm_q': xt.Marker(),
                              'q': xt.Quadrupole(length=1., k1=.3)})
     line['theta_cross'] = 0.
-    readout = dict(TRUNCATION=3., BPM_READOUT_ERRORS=[dict(
+    readout = dict(truncation=3., bpm_readout_errors=[dict(
         elements=['bpm_q'], axes=dict(shift_x=dict(systematic=20e-6)))])
     errors.install_bpm_readout_errors(line, errors.sample_errors(line, readout, {}))
     line['on_error_bpm'] = 1.
-    seed = write_seed(tmp_path / 'survey.coo', WALL_POINTS, WALL_POINTS + [.001, 0., 0.])
+    seed = write_seed(tmp_path / 'survey.coo', wall_points, wall_points + [.001, 0., 0.])
     errors.install_survey_misalignments(line, seed)
     # Only x has a readout sample. Keep the survey's y and roll connections too.
     line = xt.Line.from_dict(line.to_dict())
     assert set(errors.get_bpm_alignment_variables(line)['bpm_q']) == {'shift_x', 'shift_y', 'rot_s_rad'}
     line['on_error_survey'] = 1.
     assert errors.get_bpm_alignment(line)['bpm_q']['shift_x'] == pytest.approx(.001020)
-    placement = dict(TRUNCATION=3., MAGNET_MISALIGNMENT_ERRORS=[dict(
+    placement = dict(truncation=3., magnet_misalignment_errors=[dict(
         elements=['q'], axes=dict(shift_x=dict(systematic=40e-6)))])
     errors.install_magnet_misalignment_errors(line, errors.sample_errors(line, placement, {}))
     line['on_error_alignment'] = 1.
@@ -275,7 +275,7 @@ def test_survey_with_missing_wall_references_keeps_the_line_untouched(tmp_path):
     line = xt.Line(elements={'ipa': xt.Marker(), 'q': xt.Quadrupole(length=1.),
                              'long_drift': xt.Drift(length=200.), 'q_far': xt.Quadrupole(length=1.)})
     line['theta_cross'] = 0.
-    seed = write_seed(tmp_path / 'local_region.coo', WALL_POINTS, WALL_POINTS + [.001, .002, 0.])
+    seed = write_seed(tmp_path / 'local_region.coo', wall_points, wall_points + [.001, .002, 0.])
     with pytest.raises(ValueError, match='wall references'):
         errors.install_survey_misalignments(line, seed)
     assert 'on_error_survey' not in line.vars

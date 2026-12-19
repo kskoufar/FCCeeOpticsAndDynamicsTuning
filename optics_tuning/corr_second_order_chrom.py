@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import numpy as np
 import xtrack as xt
 
-from optics_tuning.correction_optimizer import CorrectionOptimizer
+from optics_tuning.correction_optimizer import correction_optimizer
 
 
-DEFAULT_SECOND_ORDER_CHROM_SETTINGS = SimpleNamespace(
+default_second_order_chrom_settings = SimpleNamespace(
     second_order_chrom_tol=1.,       # Tolerance on Q''/2, in both planes.
     response_step=0.01,              # k3 [m^-4]; integrated probe is step * length.
     delta_chrom=2e-4,                # Avoid cancellation in the second derivative.
@@ -17,19 +17,19 @@ DEFAULT_SECOND_ORDER_CHROM_SETTINGS = SimpleNamespace(
 )
 
 
-ARC_QUADRUPOLE_KNOBS = ('kqf2', 'kqd1')
+arc_quadrupole_knobs = ('kqf2', 'kqd1')
 
 
-KNOBS = ('dko_arc_f', 'dko_arc_d')
+arc_octupole_knobs = ('dko_arc_f', 'dko_arc_d')
 
 
-SWITCH = 'on_arc_octupole_corr'
+arc_octupole_switch = 'on_arc_octupole_corr'
 
 
 def build_second_order_chrom_optimizer(line, reference, *, settings=None, **twiss_kwargs):
     """Target the second-order chromaticities of the shared clean reference."""
     if settings is None:
-        settings = copy(DEFAULT_SECOND_ORDER_CHROM_SETTINGS)
+        settings = copy(default_second_order_chrom_settings)
     twiss_kwargs.setdefault('delta_chrom', settings.delta_chrom)
     knobs = line.metadata['correction_knobs']['second_order_chrom']['knobs']
     targets = [
@@ -41,7 +41,7 @@ def build_second_order_chrom_optimizer(line, reference, *, settings=None, **twis
     vary = []
     for knob in knobs:
         vary.append(xt.Vary(knob, step=settings.response_step))
-    optimizer = CorrectionOptimizer(
+    optimizer = correction_optimizer(
         line=line, reference_twiss=reference, settings=settings,
         method='4d', delta0=0., chrom=True, radiation_integrals=False,
         allow_twiss_failure=False,
@@ -67,34 +67,34 @@ def install_second_order_chrom_knobs(line):
     Existing knl[3] expressions are preserved; k1 and its correction trims do
     not modulate the octupole term.
     """
-    assert all(knob not in line.vars for knob in KNOBS), 'Second-order chromaticity knobs already exist'
+    assert all(knob not in line.vars for knob in arc_octupole_knobs), 'Second-order chromaticity knobs already exist'
     table = line.get_table()
     quad_refs = {line.ref[name]: name for name in
                  table.rows.match(element_type='Quadrupole').env_name}
     groups = [[quad_refs[ref] for ref in line.ref[family].xdeps.controlled_targets
-               if ref in quad_refs] for family in ARC_QUADRUPOLE_KNOBS]
-    for family, names in zip(ARC_QUADRUPOLE_KNOBS, groups):
+               if ref in quad_refs] for family in arc_quadrupole_knobs]
+    for family, names in zip(arc_quadrupole_knobs, groups):
         if not names:
             raise ValueError(f'No quadrupoles controlled by {family}')
         for name in names:
             if line[name].length <= 0 or len(line[name].knl) < 4 or line[name].order < 3:
                 raise ValueError(f'{name} must be a positive-length quadrupole with order >= 3')
-    line[SWITCH] = 1.
-    for knob, names in zip(KNOBS, groups):
+    line[arc_octupole_switch] = 1.
+    for knob, names in zip(arc_octupole_knobs, groups):
         line[knob] = 0.
         for name in names:
-            line.ref[name].knl[3] += line.ref[SWITCH] * line.ref[knob] * line[name].length
+            line.ref[name].knl[3] += line.ref[arc_octupole_switch] * line.ref[knob] * line[name].length
     circuits = line.metadata.setdefault('correction_knobs', {})
     circuits['second_order_chrom'] = dict(
-        knobs=list(KNOBS), family_knobs=list(ARC_QUADRUPOLE_KNOBS),
+        knobs=list(arc_octupole_knobs), family_knobs=list(arc_quadrupole_knobs),
         field='knl[3]', units='m^-4')
-    circuits.setdefault('switches', {})['second_order_chrom'] = SWITCH
-    return list(KNOBS)
+    circuits.setdefault('switches', {})['second_order_chrom'] = arc_octupole_switch
+    return list(arc_octupole_knobs)
 
 
 def build_second_order_chrom_response(line, reference, *, knobs, step, **twiss_kwargs):
     """Response of Q'' (Twiss convention), restoring all probes even on failure."""
-    twiss_kwargs.setdefault('delta_chrom', DEFAULT_SECOND_ORDER_CHROM_SETTINGS.delta_chrom)
+    twiss_kwargs.setdefault('delta_chrom', default_second_order_chrom_settings.delta_chrom)
     baseline = np.array(line.get(knobs))
     response = np.empty((2, len(knobs)))
     try:

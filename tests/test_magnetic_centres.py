@@ -7,12 +7,12 @@ import numpy as np
 import pytest
 import xtrack as xt
 
-import errors
-from lattice_io import read_yaml
+from lattice_preparation import errors
+from shared.paths import read_yaml
 
 
 def centre_recipe(frame='aperture_2_clockwise'):
-    return dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01), MAGNETIC_CENTRE_ERRORS=[dict(
+    return dict(truncation=2.5, field_error_defaults=dict(reference_radius=.01), magnetic_centre_errors=[dict(
         name='centre', elements=['q'], reference_frame=frame,
         axes=dict(shift_x=dict(systematic=-56e-6, random_sigma=62e-6),
                   shift_y=dict(systematic=2e-6, random_sigma=23e-6)))])
@@ -87,11 +87,11 @@ def mapping_names(mapping):
 def test_overlapping_centres_overrides_and_later_installations_add(tmp_path):
     line = xt.Line(elements={'q': xt.Multipole(knl=[0., .3])})
     definitions = centre_recipe('line')
-    definitions['MAGNETIC_CENTRE_ERRORS'].append(dict(
+    definitions['magnetic_centre_errors'].append(dict(
         elements=['q'], axes=dict(shift_x=dict(systematic=3e-6, random_sigma=4e-6))))
-    definitions['MAGNET_MISALIGNMENT_ERRORS'] = [dict(
+    definitions['magnet_misalignment_errors'] = [dict(
         elements=['q'], axes=dict(shift_x=dict(systematic=20e-6)))]
-    definitions['ELEMENT_ERROR_OVERRIDES'] = dict(q=dict(
+    definitions['element_error_overrides'] = dict(q=dict(
         magnetic_centre=dict(shift_x=[dict(systematic=-50e-6), {}])))
     original = deepcopy(definitions)
     sampled = errors.sample_errors(line, definitions, {}, seed=42)
@@ -165,7 +165,7 @@ def test_installed_centre_gives_the_equivalent_dipole_kick(strength):
 def test_systematic_element_overrides_and_vertical_magnetic_centre(model_input, magnets_by_family):
     line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
-    definitions['ELEMENT_ERROR_OVERRIDES'] = {
+    definitions['element_error_overrides'] = {
         'qf2a.0': {'misalignment': {'shift_y': {'systematic': 30e-6}},
                    'magnetic_centre': {'shift_y': {'systematic': 7e-6}}}}
     errors.install_errors(line, definitions, magnets_by_family)
@@ -183,12 +183,12 @@ def test_partial_magnetic_centre_matches_an_explicit_zero_coordinate(
         model_input, magnets_by_family, axis):
     line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
-    definitions['MAGNETIC_CENTRE_ERRORS']['arc_quadrupole'] = {
+    definitions['magnetic_centre_errors']['arc_quadrupole'] = {
         axis: dict(systematic=7e-6, random_sigma=11e-6)}
     unchanged = deepcopy(definitions)
     other = 'shift_y' if axis == 'shift_x' else 'shift_x'
     explicit = deepcopy(definitions)
-    explicit['MAGNETIC_CENTRE_ERRORS']['arc_quadrupole'][other] = {
+    explicit['magnetic_centre_errors']['arc_quadrupole'][other] = {
         'systematic': 0., 'random_sigma': 0.}
     sampled = errors.sample_errors(line, definitions, magnets_by_family, seed=42)
     expected = errors.sample_errors(line, explicit, magnets_by_family, seed=42)
@@ -211,9 +211,9 @@ def test_partial_magnetic_centre_matches_an_explicit_zero_coordinate(
 def test_magnetic_centre_override_can_set_an_omitted_coordinate(model_input, magnets_by_family):
     line = xt.load(model_input, with_progress=False)['z_p']
     definitions = read_yaml(model_input.parent.parent / 'errors/original_errors.yaml')
-    definitions['MAGNETIC_CENTRE_ERRORS']['arc_quadrupole'] = {
+    definitions['magnetic_centre_errors']['arc_quadrupole'] = {
         'shift_x': dict(systematic=33e-6, random_sigma=61e-6)}
-    definitions['ELEMENT_ERROR_OVERRIDES'] = {
+    definitions['element_error_overrides'] = {
         'qf2a.0': {'magnetic_centre': {'shift_y': {'systematic': 7e-6}}}}
     sampled = errors.sample_errors(line, definitions, magnets_by_family)
     errors.install_magnetic_centre_errors(line, sampled)

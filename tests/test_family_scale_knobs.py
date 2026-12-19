@@ -72,7 +72,7 @@ def test_default_additive_mode_uses_existing_knob_names_and_switches(knobs, line
 
 def test_chromaticity_uses_model_selected_variables(knobs, line):
     families = []
-    for name, original in zip(('sf1', 'sf2', 'sd1', 'sd2'), knobs.SEXTUPOLE_FAMILY_KNOBS):
+    for name, original in zip(('sf1', 'sf2', 'sd1', 'sd2'), knobs.sextupole_family_knobs):
         variable = 'model_' + original
         line.ref[variable] = line.ref[original]
         line.ref[name].k2 = line.ref[variable]
@@ -87,7 +87,7 @@ def test_chromaticity_uses_model_selected_variables(knobs, line):
 
 def test_second_order_chromaticity_uses_model_selected_controls(knobs, line):
     families = ['model_qf', 'model_qd']
-    for name, original, variable in zip(('qf', 'qd'), knobs.ARC_QUADRUPOLE_KNOBS, families):
+    for name, original, variable in zip(('qf', 'qd'), knobs.arc_quadrupole_knobs, families):
         line.ref[variable] = line.ref[original]
         line.ref[name].k1 = line.ref[variable]
     controls = ['model_oct_f', 'model_oct_d']

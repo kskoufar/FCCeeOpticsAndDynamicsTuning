@@ -14,15 +14,15 @@ import numpy as np
 import pytest
 import xtrack as xt
 
-import knobs
-import lattice_io
-from lattice_io import read_yaml, write_yaml
-from errors import ERROR_FAMILY_SWITCHES, STATIC_ERROR_FAMILY_SWITCHES
-import errors as error_installation
-from circuits_and_families import build_sections
+from shared import paths
+from lattice_preparation import knobs, lattice_io
+from shared.paths import read_yaml, write_yaml
+from lattice_preparation.errors import error_family_switches, static_error_family_switches
+from lattice_preparation import errors as error_installation
+from lattice_preparation.circuits_and_families import build_sections
 from optics_tuning import error_recipe
 from constructor_cells import (
-    SCRIPT, cell_source, run_cells, run_loading_cells, run_preparation_cells)
+    script, cell_source, run_cells, run_loading_cells, run_preparation_cells)
 
 
 def run_knob_cell(namespace, *, tune_type='additive', chromaticity_type='additive'):
@@ -34,7 +34,7 @@ def run_knob_cell(namespace, *, tune_type='additive', chromaticity_type='additiv
 # Load the line and locate its model inputs
 
 def test_constructor_cells_are_numbered_in_execution_order():
-    headings = [line for line in SCRIPT.read_text().splitlines() if line.startswith('# %%')]
+    headings = [line for line in script.read_text().splitlines() if line.startswith('# %%')]
     for number, heading in enumerate(headings, start=1):
         assert heading.startswith(f'# %% {number}. ')
 
@@ -52,16 +52,16 @@ previous_path = sys.path.copy()
 cell = compile(sys.stdin.read(), str(script), 'exec')
 exec(cell, namespace)
 assert Path(namespace['errors'].__file__).resolve() == script.parent / 'errors.py'
-import lattice_io
-from shared import lattice_tools
-assert lattice_io.MODEL_DEFINITIONS_ROOT == project_root / 'model_definitions'
+from shared import lattice_tools, paths
+assert paths.model_definitions_root == project_root / 'model_definitions'
 assert not (script.parent / 'shared').is_symlink()
 assert Path(lattice_tools.__file__) == project_root / 'shared' / 'lattice_tools.py'
 assert namespace['lattice_tools'] is lattice_tools
-assert namespace['lattice_io'] is lattice_io
-assert namespace['circuits'].__name__ == 'circuits_and_families'
-assert namespace['machine'].__name__ == 'machine_parameters'
-assert namespace['beam_beam'].__name__ == 'beam_beam'
+for name, module in [('circuits', 'circuits_and_families'), ('machine', 'machine_parameters'),
+                     ('beam_beam', 'beam_beam'), ('errors', 'errors'), ('knobs', 'knobs'),
+                     ('lattice_io', 'lattice_io')]:
+    assert namespace[name] is sys.modules['lattice_preparation.' + module]
+    assert module not in sys.modules
 assert sys.path.count(str(project_root)) == 1
 assert [entry for entry in sys.path if entry != str(project_root)] == previous_path
 assert Path.cwd() == working_directory
@@ -71,8 +71,8 @@ assert sys.path == first_run_path
 assert Path.cwd() == working_directory
 '''
     result = subprocess.run(
-        [sys.executable, '-B', '-E', '-c', program, str(SCRIPT)],
-        input=cell_source(1), cwd=SCRIPT.parent, capture_output=True, text=True, timeout=30)
+        [sys.executable, '-B', '-E', '-c', program, str(script)],
+        input=cell_source(1), cwd=script.parent, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
 
 
@@ -84,7 +84,7 @@ def test_modified_local_model_loads_offline_and_survives_reload(
     local_path = tmp_path / 'my_model.json'
     (env['z_p'] if as_line else env).to_json(local_path)
     monkeypatch.setattr(lattice_io, 'urlopen', lambda *a, **k: pytest.fail('Local mode tried to download'))
-    namespace = run_loading_cells(LOCAL_MODEL=str(local_path))
+    namespace = run_loading_cells(local_model=str(local_path))
     line = namespace['line']
     assert namespace['model_path'] == local_path.resolve()
     assert line['qf2a.0'].k1 == .23
@@ -99,7 +99,7 @@ def test_missing_local_model_is_not_downloaded(model_input, tmp_path, monkeypatc
     monkeypatch.setattr(lattice_io, 'urlopen', lambda *a, **k: pytest.fail('Local mode tried to download'))
     path = tmp_path / 'missing.json'
     with pytest.raises(FileNotFoundError):
-        run_loading_cells(LOCAL_MODEL=str(path))
+        run_loading_cells(local_model=str(path))
     assert not path.exists()
 
 
@@ -108,7 +108,7 @@ def test_local_environment_uses_its_only_line(model_input, tmp_path):
     data['lines']['private_ring'] = data['lines'].pop('z_p')
     path = tmp_path / 'private_model.json'
     path.write_text(json.dumps(data))
-    namespace = run_loading_cells(LOCAL_MODEL=str(path))
+    namespace = run_loading_cells(local_model=str(path))
     assert namespace['line'] is namespace['loaded_model'].lines['private_ring']
     assert namespace['line_name'] == 'private_ring'
     # A previous two-beam run can leave these values in the interactive namespace.
@@ -143,11 +143,11 @@ def test_combined_model_applies_mode_strengths_and_selects_beam(
     strengths.mkdir()
     value = {'z': .2, 't': .4}[mode]
     (strengths / f'optics_{mode}.json').write_text(json.dumps({'strength': value}))
-    monkeypatch.setattr(lattice_io, 'MODEL_DEFINITIONS_ROOT', tmp_path)
+    monkeypatch.setattr(paths, 'model_definitions_root', tmp_path)
     monkeypatch.setattr(lattice_io, 'urlopen', lambda *a, **k: pytest.fail('Model is available on disk'))
 
-    settings = dict(MODEL=model, MODE=mode, BEAM=selection)
-    ns = run_loading_cells(**settings, LOCAL_MODEL=None if source == 'tag' else folder)
+    settings = dict(model=model, mode=mode, beam_selection=selection)
+    ns = run_loading_cells(**settings, local_model=None if source == 'tag' else folder)
     beam = 'p' if selection == 'both' else selection
     line = ns['line']
     assert ns['line_name'] == f'{mode}_{beam}'
@@ -166,7 +166,7 @@ def test_combined_model_applies_mode_strengths_and_selects_beam(
     assert opposing_beam_line['strength'] == value
     saved = line.env if mode == 'z' else line
     saved.to_json(geometry)
-    ns = run_loading_cells(**settings, LOCAL_MODEL=geometry)
+    ns = run_loading_cells(**settings, local_model=geometry)
     assert ns['strengths_path'] is None
     assert ns['line'][f'q.{beam}'].k1 == .7
 
@@ -182,10 +182,10 @@ def test_charge_lookup_cannot_select_a_different_operating_mode(tmp_path, monkey
     path = folder / 'fccee.json'
     env.to_json(path)
     (folder / 'z/optics_z.json').write_text('{}')
-    monkeypatch.setattr(lattice_io, 'MODEL_DEFINITIONS_ROOT', tmp_path)
+    monkeypatch.setattr(paths, 'model_definitions_root', tmp_path)
     for local_model in (None, folder, path):
         with pytest.raises(KeyError, match='z line for beam p'):
-            run_loading_cells(MODEL=folder.name, MODE='z', BEAM='both', LOCAL_MODEL=local_model)
+            run_loading_cells(model=folder.name, mode='z', beam_selection='both', local_model=local_model)
 
 
 @pytest.mark.parametrize('beam,other,charge', [('p', 'e', 1), ('e', 'p', -1)])
@@ -197,12 +197,12 @@ def test_standalone_local_lattice_with_optional_other_line(tmp_path, monkeypatch
         files[species] = tmp_path / f'{species}.json'
         ring.to_json(files[species])
     monkeypatch.setattr(lattice_io, 'urlopen', lambda *a, **k: pytest.fail('Local mode tried to download'))
-    settings = dict(MODEL='LCC_108.4.0', BEAM=beam)
+    settings = dict(model='LCC_108.4.0', beam_selection=beam)
     single = {beam: files[beam]}
-    ns = run_loading_cells(**settings, LOCAL_MODEL=single)
+    ns = run_loading_cells(**settings, local_model=single)
     assert ns['line'].particle_ref.q0 == charge
     assert ns['opposing_beam_line'] is None
-    ns = run_loading_cells(**settings, LOCAL_MODEL=files)
+    ns = run_loading_cells(**settings, local_model=files)
     assert ns['model_path'] == files[beam]
     assert ns['opposing_beam_input_files'] == (files[other], None)
     assert ns['line'].particle_ref.q0 == charge
@@ -210,11 +210,11 @@ def test_standalone_local_lattice_with_optional_other_line(tmp_path, monkeypatch
     assert ns['opposing_beam_line'].env is not ns['line'].env
     for incomplete in ({other: files[other]}, {beam: None}, {beam: ''}):
         with pytest.raises(ValueError, match='selected beam'):
-            run_loading_cells(**settings, LOCAL_MODEL=incomplete)
+            run_loading_cells(**settings, local_model=incomplete)
     with pytest.raises(ValueError, match='reference charge'):
-        run_loading_cells(**settings, LOCAL_MODEL={beam: files[beam], other: files[beam]})
-    ns = run_loading_cells(**settings, LOCAL_MODEL={beam: files[beam], other: tmp_path/'missing.json'},
-                           BEAM_BEAM=dict(collisions=False))
+        run_loading_cells(**settings, local_model={beam: files[beam], other: files[beam]})
+    ns = run_loading_cells(**settings, local_model={beam: files[beam], other: tmp_path/'missing.json'},
+                           beam_beam_settings=dict(collisions=False))
     assert ns['opposing_beam_line'] is None and ns['opposing_beam_input_files'] is None
 
 
@@ -226,17 +226,17 @@ def test_both_requires_two_real_lines(tmp_path, collisions):
         line.particle_ref = xt.Particles(q0=charge, mass0=xt.ELECTRON_MASS_EV, p0c=45.6e9)
         files[species] = tmp_path / f'{species}.json'
         line.to_json(files[species])
-    settings = dict(MODEL='LCC_108.4.0', BEAM='both', BEAM_BEAM=dict(collisions=collisions))
-    ns = run_loading_cells(**settings, LOCAL_MODEL=files)
+    settings = dict(model='LCC_108.4.0', beam_selection='both', beam_beam_settings=dict(collisions=collisions))
+    ns = run_loading_cells(**settings, local_model=files)
     assert ns['line_name'] == 'z_p' and ns['opposing_beam_line_name'] == 'z_e'
     assert ns['line'].env is not ns['opposing_beam_line'].env
     with pytest.raises(ValueError, match='needs both'):
-        run_loading_cells(**settings, LOCAL_MODEL={'p': files['p']})
+        run_loading_cells(**settings, local_model={'p': files['p']})
 
 
 @pytest.mark.parametrize('layout', ['history', 'both', 'top_level'])
 def test_saved_static_realization_is_reused_and_a_new_seed_can_be_added(model_input, tmp_path, layout):
-    ns = run_preparation_cells(LOCAL_MODEL=model_input)
+    ns = run_preparation_cells(local_model=model_input)
     metadata = ns['line'].metadata['tuning_errors']
     first, = metadata['installations']
     assert not metadata.keys() & first.keys()
@@ -250,18 +250,18 @@ def test_saved_static_realization_is_reused_and_a_new_seed_can_be_added(model_in
         del metadata['installations']
     path = tmp_path / 'already_prepared.json'
     ns['line'].to_json(path)
-    ns = run_preparation_cells(LOCAL_MODEL=path)
+    ns = run_preparation_cells(local_model=path)
     metadata = ns['line'].metadata['tuning_errors']
     assert ns['sampled_errors'] is None
     assert metadata['installations'] == [first]
     assert not metadata.keys() & {'knobs', 'counts', 'girders'}
     assert not metadata.keys() & first.keys()
-    ns['ERROR_SEED'] += 1
+    ns['error_seed'] += 1
     run_cells(ns, 9)
-    expected = [first, dict(first, seed=ns['ERROR_SEED'])]
+    expected = [first, dict(first, seed=ns['error_seed'])]
     assert metadata['installations'] == expected
     assert not metadata.keys() & {'knobs', 'counts', 'girders'}
-    ns['ERROR_SEED'] = first['seed']
+    ns['error_seed'] = first['seed']
     run_cells(ns, 9)
     assert ns['sampled_errors'] is None and metadata['installations'] == expected
 
@@ -273,13 +273,13 @@ def test_local_environment_does_not_guess_between_unmatched_lines(model_input, t
     path = tmp_path / 'two_rings.json'
     path.write_text(json.dumps(data))
     with pytest.raises(KeyError):
-        run_loading_cells(LOCAL_MODEL=str(path))
+        run_loading_cells(local_model=str(path))
 
 
 def test_local_model_needs_no_definitions_directory(model_input, tmp_path, monkeypatch):
-    monkeypatch.setattr(lattice_io, 'MODEL_DEFINITIONS_ROOT', tmp_path / 'absent')
+    monkeypatch.setattr(paths, 'model_definitions_root', tmp_path / 'absent')
     monkeypatch.setattr(lattice_io, 'urlopen', lambda *a, **k: pytest.fail('Local mode tried to download'))
-    namespace = run_loading_cells(LOCAL_MODEL=str(model_input))
+    namespace = run_loading_cells(local_model=str(model_input))
     assert namespace['model_path'] == model_input.resolve()
     assert namespace['line']['qf2a.0'].k1 == .2
     assert not (tmp_path / 'absent').exists()
@@ -294,7 +294,7 @@ def test_constructor_downloads_missing_tagged_lattice_and_reuses_it(model_input,
         return io.BytesIO(model_input.read_bytes())
 
     monkeypatch.setattr(lattice_io, 'urlopen', fetch)
-    namespace = run_loading_cells(MODEL='test-tag')
+    namespace = run_loading_cells(model='test-tag')
     run_cells(namespace, 3)
     assert len(calls) == 2 and all('ref=test-tag' in url for url in calls)
     assert namespace['model_path'].read_bytes() == model_input.read_bytes()
@@ -309,7 +309,7 @@ def test_loading_preserves_original_fields_and_variables(model_input):
     original = xt.load(model_input, with_progress=False)['z_p']
     reference = original.get_table(attr=True)
     variables = original.vars.get_table()
-    line = run_loading_cells(LOCAL_MODEL=model_input)['line']
+    line = run_loading_cells(local_model=model_input)['line']
     current = line.get_table(attr=True).rows[list(reference.name)]
     fields = (
         's', 'length', 'angle', 'rot_s_rad', 'rot_x_rad', 'rot_y_rad',
@@ -326,20 +326,20 @@ def test_loading_preserves_original_fields_and_variables(model_input):
 
 
 def test_local_definitions_belong_to_selected_model(model_input):
-    namespace = run_preparation_cells(LOCAL_MODEL=str(model_input))
+    namespace = run_preparation_cells(local_model=str(model_input))
     folder = model_input.parent.parent
     assert namespace['model_definitions_dir'] == folder
     assert namespace['errors_path'] == folder / 'errors/fccee_z_errors.yaml'
     assert 'on_error_survey' not in namespace['line'].vars
     assert namespace['knobs_path'] == folder / 'knobs/fccee_z_knobs.yaml'
-    assert all(namespace['line'][name] == 0. for name in STATIC_ERROR_FAMILY_SWITCHES)
+    assert all(namespace['line'][name] == 0. for name in static_error_family_switches)
 
 
 def test_single_positron_line_cannot_use_electron_circuits(model_input, tmp_path):
     standalone = tmp_path / 'positron.json'
     xt.load(model_input)['z_p'].to_json(standalone)
     with pytest.raises(ValueError, match='reference charge'):
-        run_loading_cells(LOCAL_MODEL=standalone, BEAM='e')
+        run_loading_cells(local_model=standalone, beam_selection='e')
 
 
 def test_constructor_uses_selected_mode_for_local_definition_files(model_input):
@@ -350,7 +350,7 @@ def test_constructor_uses_selected_mode_for_local_definition_files(model_input):
              folder / 'fccee_w_circuits_beam_1.yaml')
     standalone = model_input.with_name('local.json')
     xt.load(model_input)['z_p'].to_json(standalone)
-    ns = run_loading_cells(LOCAL_MODEL=standalone, MODE='w')
+    ns = run_loading_cells(local_model=standalone, mode='w')
     run_cells(ns, 4, 'local circuits', 6)
     for cell, kind in [(8, 'knobs'), (9, 'errors')]:
         with pytest.raises(FileNotFoundError) as failure:
@@ -363,7 +363,7 @@ def test_constructor_uses_selected_mode_for_local_definition_files(model_input):
 def test_constructor_can_download_circuits_each_time_or_read_local_yaml(model_input, monkeypatch):
     from io import BytesIO
     from openpyxl import Workbook
-    import circuits_and_families as circuits_preparation
+    from lattice_preparation import circuits_and_families as circuits_preparation
 
     folder = model_input.parent.parent / 'circuits'
     path = folder / 'fccee_z_circuits_beam_1.yaml'
@@ -388,7 +388,7 @@ def test_constructor_can_download_circuits_each_time_or_read_local_yaml(model_in
         return BytesIO(contents.getvalue())
 
     monkeypatch.setattr(circuits_preparation, 'urlopen', download)
-    namespace = run_loading_cells(LOCAL_MODEL=str(model_input))
+    namespace = run_loading_cells(local_model=str(model_input))
     run_cells(namespace, 4, 'local circuits')
     assert downloads == []
     assert namespace['catalogue'] == original
@@ -400,25 +400,25 @@ def test_constructor_can_download_circuits_each_time_or_read_local_yaml(model_in
 
 
 def test_installation_reports_are_available_on_request(model_input, capsys):
-    ns = run_loading_cells(LOCAL_MODEL=model_input)
+    ns = run_loading_cells(local_model=model_input)
     assert ns['tune_type'] == ns['chromaticity_type'] == 'additive'
     run_cells(ns, 4, 'local circuits', 6, 8, 9, 10)
     output = capsys.readouterr().out
     assert 'H/V correctors:' not in output
     assert 'Error prescription' not in output
-    assert 'SKEW_TRIM_COIL_INDUCED_ERRORS.' not in output
+    assert 'skew_trim_coil_induced_errors.' not in output
 
     error_installation.print_error_selection_counts(ns['sampled_errors']['selection_counts'])
     error_installation.print_trim_selection_counts(ns['error_definitions'], ns['sextupole_trim_summary'])
     output = capsys.readouterr().out
     assert 'Error prescription' in output
-    assert 'SKEW_TRIM_COIL_INDUCED_ERRORS.SF' in output
+    assert 'skew_trim_coil_induced_errors.sf' in output
 
 
 def test_constructor_builds_both_beam_tables_only_when_requested(model_input, capsys):
     path = model_input.parent.parent / 'circuits/fccee_z_magnet_bores.yaml'
     original = path.read_bytes()
-    namespace = run_loading_cells(LOCAL_MODEL=str(model_input))
+    namespace = run_loading_cells(local_model=str(model_input))
     run_cells(namespace, 4, 'local circuits')
     assert namespace['magnet_bore_definitions'] == read_yaml(path)
     assert 'magnet_bore_mapping' not in namespace
@@ -431,9 +431,9 @@ def test_constructor_builds_both_beam_tables_only_when_requested(model_input, ca
     assert 'error_sign_mapping' not in namespace
     assert 'Beam: z_' not in capsys.readouterr().out
     definitions = namespace['magnet_bore_definitions']
-    bores = definitions['BEAM_APERTURES']
-    mapping = error_installation.build_error_sign_mapping(bores, definitions['BEAM_DIRECTIONS'])
-    error_installation.print_error_sign_mapping(mapping, bores, arcs=definitions['ARCS'], status=definitions['STATUS'])
+    bores = definitions['beam_apertures']
+    mapping = error_installation.build_error_sign_mapping(bores, definitions['beam_directions'])
+    error_installation.print_error_sign_mapping(mapping, bores, arcs=definitions['arcs'], status=definitions['status'])
     assert set(mapping) == {'z_p', 'z_e'}
     assert len(mapping['z_p']) == 24
     assert len(mapping['z_e']) == 24
@@ -445,19 +445,19 @@ def test_constructor_builds_both_beam_tables_only_when_requested(model_input, ca
     assert mapping['z_p']['DS2L'] == mapping['z_p']['ARC12']
     assert namespace['magnet_bores_path'] == path
     assert 'error_sign_mapping' not in namespace['line'].metadata
-    assert all(namespace['line'][name] == 0. for name in STATIC_ERROR_FAMILY_SWITCHES)
+    assert all(namespace['line'][name] == 0. for name in static_error_family_switches)
     assert set(namespace['line'].env.lines) == {'z_p'}
     assert path.read_bytes() == original
     output = capsys.readouterr().out
     assert 'Beam: z_p' in output
     assert 'Beam: z_e' in output
-    assert definitions['STATUS'] in output
+    assert definitions['status'] in output
 
 
 def test_constructor_requires_frozen_assignments_without_regenerating_them(model_input):
     path = model_input.parent.parent / 'circuits/fccee_z_magnet_bores.yaml'
     path.unlink()
-    namespace = run_loading_cells(LOCAL_MODEL=str(model_input))
+    namespace = run_loading_cells(local_model=str(model_input))
     run_cells(namespace, 4, 'local circuits', 6)
     assert namespace['magnet_bore_mapping'] is None
     with pytest.raises(ValueError, match='aperture_2_clockwise requires magnet_bore_mapping'):
@@ -476,9 +476,9 @@ def test_constructor_generates_sections_from_the_requested_local_model(model_inp
     custom.to_json(local_path)
     original = local_path.read_bytes()
 
-    namespace = run_preparation_cells(LOCAL_MODEL=str(local_path))
+    namespace = run_preparation_cells(local_model=str(local_path))
 
-    assert namespace['sections']['COLLISION_POINTS'] == ['ipb']
+    assert namespace['sections']['collision_points'] == ['ipb']
     assert namespace['sections'] == build_sections(namespace['line'])
     assert not (model_input.parent / 'custom_model_sections.yaml').exists()
     assert local_path.read_bytes() == original
@@ -492,7 +492,7 @@ def test_mapping_keeps_source_region_without_parsing_circuit_names(model_input):
     catalogue['regions']['DS1R'] = ['qf2a.0']
     catalogue.pop('location_pattern')
     write_yaml(path, catalogue)
-    namespace = run_preparation_cells(LOCAL_MODEL=str(model_input))
+    namespace = run_preparation_cells(local_model=str(model_input))
     mapping = namespace['magnets_by_family']
     assert mapping['QF2A'][0]['region'] == 'DS1R'
     assert mapping['QF2A'][0]['circuit'] == 'PS_section2_quad'
@@ -502,7 +502,7 @@ def test_mapping_keeps_source_region_without_parsing_circuit_names(model_input):
 # Install ring and IP correction knobs
 
 def test_knob_cell_alone_provides_an_ideal_coupling_trim(model_input):
-    namespace = run_loading_cells(LOCAL_MODEL=str(model_input))
+    namespace = run_loading_cells(local_model=str(model_input))
     run_cells(namespace, 4, 8)
     line = namespace['line']
     trim = 'dk1sl_coupling_sf1a.0'
@@ -516,11 +516,11 @@ def test_knob_cell_alone_provides_an_ideal_coupling_trim(model_input):
 
 
 def test_constructor_knob_cell_matches_the_full_recipe(model_input):
-    namespace = run_loading_cells(LOCAL_MODEL=str(model_input))
-    other = run_loading_cells(LOCAL_MODEL=str(model_input))['line']
+    namespace = run_loading_cells(local_model=str(model_input))
+    other = run_loading_cells(local_model=str(model_input))['line']
     run_cells(namespace, 4)
     recipe = read_yaml(namespace['knobs_path'])
-    recipe['CUSTOM'] = dict(knobs=[
+    recipe['custom'] = dict(knobs=[
         dict(knob_name='sf_offset', targets=[dict(variables=['ksf1', 'ksf2'])]),
         dict(knob_name='local_qf_trim', targets=[dict(elements='qf2a.0')])])
     write_yaml(namespace['knobs_path'], recipe)
@@ -541,7 +541,7 @@ def test_constructor_knob_cell_matches_the_full_recipe(model_input):
 @pytest.mark.parametrize('tune_type,chroma_type,existing_scale', [
     ('scale', 'additive', False), ('additive', 'scale', False), ('scale', 'scale', True)])
 def test_knob_cell_family_modes_and_matching_survive_a_rerun(model_input, tune_type, chroma_type, existing_scale):
-    namespace = run_loading_cells(LOCAL_MODEL=str(model_input))
+    namespace = run_loading_cells(local_model=str(model_input))
     run_cells(namespace, 4)
     line = namespace['line']
     if existing_scale:
@@ -568,15 +568,15 @@ def test_knob_cell_family_modes_and_matching_survive_a_rerun(model_input, tune_t
 
 
 def test_disable_correction_knobs_uses_installed_gates_and_neutral_scales(model_input):
-    ns = run_loading_cells(LOCAL_MODEL=str(model_input))
+    ns = run_loading_cells(local_model=str(model_input))
     run_cells(ns, 4)
     line = ns['line']
     knobs.disable_correction_knobs(line)
     assert 'correction_knobs' not in line.metadata
     recipe = read_yaml(ns['knobs_path'])
-    recipe['TUNE']['switch'] = 'family_gate'
-    recipe['CHROMATICITY']['switch'] = 'family_gate'
-    del recipe['OPTICS']['switch']
+    recipe['tune']['switch'] = 'family_gate'
+    recipe['chromaticity']['switch'] = 'family_gate'
+    del recipe['optics']['switch']
     write_yaml(ns['knobs_path'], recipe)
     run_knob_cell(ns, tune_type='scale')
     knobs.install_knob(line, dict(knob_name='my_scale', targets=[dict(variables='ksf1')]), type='scale')
@@ -598,7 +598,7 @@ def test_disable_correction_knobs_uses_installed_gates_and_neutral_scales(model_
 
 
 def test_batch_rejects_retired_family_lists_and_constructor_skips_missing_sections(model_input):
-    namespace = run_loading_cells(LOCAL_MODEL=str(model_input))
+    namespace = run_loading_cells(local_model=str(model_input))
     run_cells(namespace, 4)
     line = namespace['line']
     recipe = dict(tune_variables=['kqf2', 'kqd1'],
@@ -620,13 +620,13 @@ def test_batch_rejects_retired_family_lists_and_constructor_skips_missing_sectio
 
 
 def test_constructor_installs_only_sections_in_the_knob_yaml(model_input):
-    ns = run_loading_cells(LOCAL_MODEL=str(model_input))
+    ns = run_loading_cells(local_model=str(model_input))
     run_cells(ns, 4)
     line = ns['line']
     knobs.install_tune_knobs(line, families=['kqf2'])
     line['kqf2_tune_corr'] = .007
     definitions = read_yaml(ns['knobs_path'])
-    selected = {'CHROMATICITY': definitions['CHROMATICITY']}
+    selected = {'chromaticity': definitions['chromaticity']}
     write_yaml(ns['knobs_path'], selected)
     with pytest.warns(UserWarning) as skipped:
         run_cells(ns, 8)
@@ -634,7 +634,7 @@ def test_constructor_installs_only_sections_in_the_knob_yaml(model_input):
         f'Skipping missing knob section: {name}' for name in definitions.keys() - selected.keys()}
     assert ns['knob_definitions'] == selected
     assert ns['tune_knobs'] == []
-    assert ns['chromaticity_knobs'] == [k['knob_name'] for k in selected['CHROMATICITY']['knobs']]
+    assert ns['chromaticity_knobs'] == [k['knob_name'] for k in selected['chromaticity']['knobs']]
     assert line['kqf2_tune_corr'] == .007
     assert line['qf2a.0'].k1 == pytest.approx(.207)
     assert {'kqd1_tune_corr', 'on_nonlinear', 'on_coupling_corr'}.isdisjoint(line.vars.keys())
@@ -643,25 +643,25 @@ def test_constructor_installs_only_sections_in_the_knob_yaml(model_input):
 
 
 def test_one_section_recipe_installs_only_supplied_knobs(model_input):
-    ns = run_loading_cells(LOCAL_MODEL=str(model_input))
+    ns = run_loading_cells(local_model=str(model_input))
     run_cells(ns, 4)
     line = ns['line']
     full_recipe = read_yaml(ns['knobs_path'])
-    recipe = {'TUNE': full_recipe['TUNE']}
+    recipe = {'tune': full_recipe['tune']}
     with warnings.catch_warnings():
         warnings.simplefilter('error', UserWarning)
         installed = knobs.install_knobs(line, recipe)
-    assert installed == {'tune': [k['knob_name'] for k in recipe['TUNE']['knobs']]}
+    assert installed == {'tune': [k['knob_name'] for k in recipe['tune']['knobs']]}
     line['kqf2_tune_corr'] = .01
     assert line['qf2a.0'].k1 == pytest.approx(.21)
     assert {'on_nonlinear', 'on_coupling_corr', 'on_chromaticity_corr'}.isdisjoint(line.vars.keys())
 
 
 def test_complete_standard_recipe_runs_without_missing_section_warnings(model_input):
-    ns = run_loading_cells(LOCAL_MODEL=str(model_input))
+    ns = run_loading_cells(local_model=str(model_input))
     run_cells(ns, 4)
     definitions = read_yaml(ns['knobs_path'])
-    assert 'CUSTOM' not in definitions
+    assert 'custom' not in definitions
     with warnings.catch_warnings():
         warnings.simplefilter('error', UserWarning)
         run_cells(ns, 8)
@@ -673,11 +673,11 @@ def test_complete_standard_recipe_runs_without_missing_section_warnings(model_in
     ('bad_trim', 'missing_family', 'Unknown lattice variable.*missing_family', 'missing_family')])
 def test_cell_keeps_earlier_custom_trim_when_a_later_command_fails(
         model_input, bad_name, bad_target, batch_error, cell_error):
-    ns = run_loading_cells(LOCAL_MODEL=str(model_input))
+    ns = run_loading_cells(local_model=str(model_input))
     run_cells(ns, 4)
     line = ns['line']
     definitions = read_yaml(ns['knobs_path'])
-    definitions['CUSTOM'] = dict(knobs=[
+    definitions['custom'] = dict(knobs=[
         dict(knob_name='qd_offset', targets=[dict(variables='kqd1')]),
         dict(knob_name=bad_name, targets=[dict(variables=bad_target)])])
     before = deepcopy(line.to_dict())
@@ -695,7 +695,7 @@ def test_cell_keeps_earlier_custom_trim_when_a_later_command_fails(
 
 
 def test_empty_yaml_document_skips_all_knob_sections_without_changing_the_line(model_input):
-    ns = run_loading_cells(LOCAL_MODEL=str(model_input))
+    ns = run_loading_cells(local_model=str(model_input))
     run_cells(ns, 4)
     ns['knobs_path'].write_text('# No knobs selected for this lattice.\n')
     line = ns['line']
@@ -711,18 +711,18 @@ def test_empty_yaml_document_skips_all_knob_sections_without_changing_the_line(m
 def test_yaml_switch_and_knob_names_drive_the_fields_and_reference_reset(model_input, monkeypatch):
     from optics_tuning.workflows.correction_workflow import prepare_reference
 
-    ns = run_loading_cells(LOCAL_MODEL=str(model_input))
+    ns = run_loading_cells(local_model=str(model_input))
     run_cells(ns, 4, 'local circuits', 6, 9)
     line = ns['line']
     defs = read_yaml(ns['knobs_path'])
-    defs['TUNE'] = dict(switch='tune_gate', knobs=[dict(knob_name='pair', targets=[dict(variables=['kqf2', 'kqd1'])])])
-    defs['COUPLING']['switch'] = 'skew_gate'
-    defs['COUPLING']['knobs'][0]['knob_name'] = 'skew_<element>'
+    defs['tune'] = dict(switch='tune_gate', knobs=[dict(knob_name='pair', targets=[dict(variables=['kqf2', 'kqd1'])])])
+    defs['coupling']['switch'] = 'skew_gate'
+    defs['coupling']['knobs'][0]['knob_name'] = 'skew_<element>'
     write_yaml(ns['knobs_path'], defs)
     run_cells(ns, 8, 10)
     line['skew_sf1a.0'] = .002
     assert line['sf1a.0'].ksl[1] == pytest.approx(.002)
-    current = next(row['current_A'] for row in ns['sextupole_trim_summary'] if row['element_name'] == 'sf1a.0')
+    current = next(row['current_a'] for row in ns['sextupole_trim_summary'] if row['element_name'] == 'sf1a.0')
     assert line[current] != 0.
     line['skew_gate'] = 0.
     assert line[current] == 0.
@@ -747,11 +747,11 @@ def test_yaml_switch_and_knob_names_drive_the_fields_and_reference_reset(model_i
 
 @pytest.mark.parametrize('installed,requested', [('additive', 'scale'), ('scale', 'additive')])
 @pytest.mark.parametrize('section,record,installer', [
-    ('TUNE', 'tunes', knobs.install_tune_knobs),
-    ('CHROMATICITY', 'chromaticity', knobs.install_chromaticity_knobs)])
+    ('tune', 'tunes', knobs.install_tune_knobs),
+    ('chromaticity', 'chromaticity', knobs.install_chromaticity_knobs)])
 def test_knob_cell_reports_conflict_at_the_requested_installer(model_input, section, record, installer,
                                                            installed, requested):
-    ns = run_loading_cells(LOCAL_MODEL=str(model_input))
+    ns = run_loading_cells(local_model=str(model_input))
     run_cells(ns, 4)
     line = ns['line']
     definition = read_yaml(ns['knobs_path'])[section]
@@ -761,23 +761,23 @@ def test_knob_cell_reports_conflict_at_the_requested_installer(model_input, sect
     before = deepcopy(line.metadata['correction_knobs'][record])
 
     with pytest.raises(ValueError, match='(?=.*additive)(?=.*scale)'):
-        run_knob_cell(ns, **{section.lower() + '_type': requested})
+        run_knob_cell(ns, **{section + '_type': requested})
 
     assert line.metadata['correction_knobs'][record] == before
     assert line[first['knob_name']] == (1.02 if installed == 'scale' else .02)
     assert second['knob_name'] not in line.vars
     line['dk1sl_coupling_sf1a.0'] = 3e-4
     assert line['sf1a.0'].ksl[1] == pytest.approx(3e-4)
-    run_knob_cell(ns, **{section.lower() + '_type': installed})
+    run_knob_cell(ns, **{section + '_type': installed})
     assert second['knob_name'] in line.vars
     assert line['sf1a.0'].ksl[1] == pytest.approx(3e-4)
 
 
 def test_knob_mode_in_yaml_fails_at_its_installer(model_input):
-    ns = run_loading_cells(LOCAL_MODEL=str(model_input))
+    ns = run_loading_cells(local_model=str(model_input))
     run_cells(ns, 4)
     recipe = read_yaml(ns['knobs_path'])
-    recipe['CHROMATICITY']['type'] = 'scale'
+    recipe['chromaticity']['type'] = 'scale'
     write_yaml(ns['knobs_path'], recipe)
     with pytest.raises(ValueError, match='type.*Python'):
         run_cells(ns, 8)
@@ -788,11 +788,11 @@ def test_knob_mode_in_yaml_fails_at_its_installer(model_input):
 
 
 def test_batch_rejects_duplicate_name_up_front_and_cell_reports_it_at_tune(model_input):
-    namespace = run_loading_cells(LOCAL_MODEL=str(model_input))
+    namespace = run_loading_cells(local_model=str(model_input))
     run_cells(namespace, 4)
     line = namespace['line']
     definitions = read_yaml(namespace['knobs_path'])
-    definitions['SECOND_ORDER_CHROMATICITY']['knobs'][0]['knob_name'] = 'kqf2_tune_corr'
+    definitions['second_order_chromaticity']['knobs'][0]['knob_name'] = 'kqf2_tune_corr'
     before = deepcopy(line.to_dict())
     with pytest.raises(ValueError, match='names used more than once.*kqf2_tune_corr'):
         knobs.install_knobs(line, definitions)
@@ -807,7 +807,7 @@ def test_batch_rejects_duplicate_name_up_front_and_cell_reports_it_at_tune(model
 
 
 def test_knob_cell_completes_partial_saved_line(model_input):
-    namespace = run_preparation_cells(LOCAL_MODEL=str(model_input))
+    namespace = run_preparation_cells(local_model=str(model_input))
     line = namespace['line'] = xt.load(model_input, with_progress=False)['z_p']
     namespace['knobs'].install_tune_knobs(line, families=['kqf2'])
     line['on_tune_corr'], line['kqf2_tune_corr'] = .5, .004
@@ -825,10 +825,10 @@ def test_knob_cell_completes_partial_saved_line(model_input):
 def test_line_frame_errors_prepare_without_magnet_bore_file(model_input):
     folder = model_input.parent.parent / 'errors'
     (folder.parent / 'circuits/fccee_z_magnet_bores.yaml').unlink()
-    recipe = dict(TRUNCATION=3., FIELD_ERROR_DEFAULTS=dict(reference_radius=.01),
-                  FIELD_ERRORS=[dict(elements=['qf2a.0'], harmonics=dict(b2=dict(systematic=.01)))])
+    recipe = dict(truncation=3., field_error_defaults=dict(reference_radius=.01),
+                  field_errors=[dict(elements=['qf2a.0'], harmonics=dict(b2=dict(systematic=.01)))])
     write_yaml(folder / 'fccee_z_errors.yaml', recipe)
-    namespace = run_preparation_cells(LOCAL_MODEL=str(model_input))
+    namespace = run_preparation_cells(local_model=str(model_input))
     assert namespace['magnet_bore_mapping'] is None
     term, = namespace['sampled_errors']['magnets']['qf2a.0']['field_errors']['b2']
     assert term['reference_frame'] == 'line' and term['systematic'] == .01
@@ -836,11 +836,11 @@ def test_line_frame_errors_prepare_without_magnet_bore_file(model_input):
 
 
 def test_invalid_coil_calibration_stops_only_the_coil_cell_and_can_be_corrected(model_input):
-    namespace = run_loading_cells(LOCAL_MODEL=str(model_input))
+    namespace = run_loading_cells(local_model=str(model_input))
     run_cells(namespace, 4, 'local circuits', 6)
     path = namespace['errors_path']
     definitions = read_yaml(path)
-    calibration = definitions['SKEW_TRIM_COIL_INDUCED_ERRORS']
+    calibration = definitions['skew_trim_coil_induced_errors']
     gradient = calibration['skew_gradient_per_ampere']
     calibration['skew_gradient_per_ampere'] = 0.
     write_yaml(path, definitions)
@@ -854,7 +854,7 @@ def test_invalid_coil_calibration_stops_only_the_coil_cell_and_can_be_corrected(
 
     calibration['skew_gradient_per_ampere'] = gradient
     write_yaml(path, definitions)
-    restarted = run_preparation_cells(LOCAL_MODEL=str(model_input))
+    restarted = run_preparation_cells(local_model=str(model_input))
     assert {row['element_name'] for row in restarted['sextupole_trim_summary']} == {
         'sf1a.0', 'sf2a.0', 'sd1a.0', 'sd2a.0'}
 
@@ -867,10 +867,10 @@ def test_constructor_keeps_errors_off_during_each_installation(model_input, monk
 
     def checked_installer(name, installer):
         def install(line, sampled_errors):
-            assert all(line[switch] == 0. for switch in ERROR_FAMILY_SWITCHES if switch in line.vars)
+            assert all(line[switch] == 0. for switch in error_family_switches if switch in line.vars)
             calls.append(name)
             installer(line, sampled_errors)
-            assert all(line[switch] == 0. for switch in ERROR_FAMILY_SWITCHES if switch in line.vars)
+            assert all(line[switch] == 0. for switch in error_family_switches if switch in line.vars)
         return install
 
     for name in installers:
@@ -891,18 +891,18 @@ def test_constructor_keeps_errors_off_during_each_installation(model_input, monk
     monkeypatch.setattr(error_installation, 'install_survey_misalignments', install_survey)
     if survey_seed is not None:
         installers.insert(-1, 'install_survey_misalignments')
-    namespace = run_preparation_cells(LOCAL_MODEL=str(model_input), SURVEY_SEED=survey_seed)
+    namespace = run_preparation_cells(local_model=str(model_input), survey_seed=survey_seed)
     assert calls == installers
     assert 'on_error_girder' not in namespace['line'].vars
     assert ('on_error_survey' in namespace['line'].vars) == (survey_seed is not None)
-    assert all(namespace['line'][name] == 0. for name in STATIC_ERROR_FAMILY_SWITCHES)
+    assert all(namespace['line'][name] == 0. for name in static_error_family_switches)
 
 
 def test_field_switch_and_octupole_trim_are_independent_in_either_installation_order(model_input):
-    knobs_first = run_loading_cells(LOCAL_MODEL=str(model_input))
+    knobs_first = run_loading_cells(local_model=str(model_input))
     run_cells(knobs_first, 4, 'local circuits', 6, 8, 9, 10)
     assert 'on_nonlinear' not in knobs_first['line'].vars
-    errors_first = run_loading_cells(LOCAL_MODEL=str(model_input))
+    errors_first = run_loading_cells(local_model=str(model_input))
     run_cells(errors_first, 4, 'local circuits', 6, 9, 8, 10)
     assert knobs_first['sampled_errors'] == errors_first['sampled_errors']
 
@@ -951,7 +951,7 @@ def test_constructor_installs_nominal_controls_and_preserves_expressions(
     reference = original.get_table(attr=True)
     variables = original.vars.get_table()
 
-    namespace = run_preparation_cells(LOCAL_MODEL=str(source))
+    namespace = run_preparation_cells(local_model=str(source))
     line = namespace['line']
 
     assert namespace['loaded_model'] is (line if as_line else line.env)
@@ -961,9 +961,9 @@ def test_constructor_installs_nominal_controls_and_preserves_expressions(
     assert namespace['circuits_path'].parent == namespace['model_definitions_dir'] / 'circuits'
     assert namespace['catalogue'] == catalogue
     assert namespace['tune_knobs'] == ['kqf2_tune_corr', 'kqd1_tune_corr']
-    assert namespace['error_definitions']['FIELD_ERROR_DEFAULTS']['reference_radius'] == .010
+    assert namespace['error_definitions']['field_error_defaults']['reference_radius'] == .010
     assert first['seed'] == 12345
-    assert all(line[name] == 0. for name in STATIC_ERROR_FAMILY_SWITCHES)
+    assert all(line[name] == 0. for name in static_error_family_switches)
     assert 'on_errors' not in line.vars
     assert list(line.element_names) == list(original.element_names)
     current = line.get_table(attr=True)
@@ -1017,12 +1017,12 @@ def test_constructor_installs_nominal_controls_and_preserves_expressions(
 
 @pytest.mark.parametrize('start', ['sf1a.0', 'bpm_qd1a.0'])
 def test_preparation_of_a_cycled_ring_preserves_each_magnets_errors_and_knobs(model_input, start):
-    original = run_preparation_cells(LOCAL_MODEL=str(model_input))
+    original = run_preparation_cells(local_model=str(model_input))
     env = xt.load(model_input, with_progress=False)
     env['z_p'].cycle(start)
     path = model_input.with_name('cycled.json')
     env.to_json(path)
-    cycled = run_preparation_cells(LOCAL_MODEL=str(path))
+    cycled = run_preparation_cells(local_model=str(path))
 
     assert cycled['line'].element_names[0] == start
     for key in ('magnets_by_family', 'magnet_bore_mapping', 'sampled_errors', 'sextupole_trim_summary'):
@@ -1038,7 +1038,7 @@ def test_preparation_of_a_cycled_ring_preserves_each_magnets_errors_and_knobs(mo
         assert set(cycled_orbit) == set(original_orbit)
 
     for line in (original['line'], cycled['line']):
-        for switch in STATIC_ERROR_FAMILY_SWITCHES:
+        for switch in static_error_family_switches:
             line[switch] = 1.
         line['kqf2_tune_corr'] = 1e-4
         line['dk1sl_coupling_sf1a.0'] = 2e-4
@@ -1059,7 +1059,7 @@ def test_constructor_keeps_an_unclassified_zero_multipole_without_extra_files(mo
     prepared_input.particle_ref = line.particle_ref.copy()
     path = model_input.parent / 'with_zero_multipole.json'
     prepared_input.to_json(path)
-    namespace = run_preparation_cells(LOCAL_MODEL=str(path))
+    namespace = run_preparation_cells(local_model=str(path))
     assert namespace['magnets_by_family']['uncatalogued'] == [dict(circuit=None, region=None,
                                                      category=None, elements=['idle'])]
     assert 'idle' not in namespace['sampled_errors']['magnets']
@@ -1070,9 +1070,9 @@ def test_constructor_keeps_an_unclassified_zero_multipole_without_extra_files(mo
 def test_repeating_knob_and_coil_cells_preserves_installed_trims(model_input, tmp_path, tune_gate):
     knob_file = model_input.parent.parent / 'knobs/fccee_z_knobs.yaml'
     recipe = read_yaml(knob_file)
-    recipe['TUNE']['switch'] = tune_gate
+    recipe['tune']['switch'] = tune_gate
     write_yaml(knob_file, recipe)
-    namespace = run_preparation_cells(LOCAL_MODEL=str(model_input))
+    namespace = run_preparation_cells(local_model=str(model_input))
     line = namespace['line']
     line['ksf1_chromaticity_corr'] = .002
     line['kqf2_tune_corr'] = .001
@@ -1098,7 +1098,7 @@ def test_repeating_knob_and_coil_cells_preserves_installed_trims(model_input, tm
 def test_switchless_correction_recipe_reloads_and_restores_the_matched_reference(model_input, tmp_path, monkeypatch):
     from optics_tuning.workflows.correction_workflow import ideal_knob_settings, prepare_reference
 
-    ns = run_loading_cells(LOCAL_MODEL=str(model_input))
+    ns = run_loading_cells(local_model=str(model_input))
     line = ns['line']
     for name, prototype in [('hcor_q', 'corrector_h'), ('vcor_q', 'corrector_v')]:
         line.env.new(prototype, xt.Multipole, knl=[0.], ksl=[0.])
@@ -1120,7 +1120,7 @@ def test_switchless_correction_recipe_reloads_and_restores_the_matched_reference
     study_values = {'orbit_corr_hcor_q_x': 2e-5, 'orbit_corr_vcor_q_y': -4e-5,
                     'dko_arc_f': .004, 'dk1_corr_optics_qf2a.0': .002, 'dk1sl_coupling_sf1a.0': 1e-5}
     line.set(study_values)
-    current = next(r['current_A'] for r in ns['sextupole_trim_summary'] if r['element_name'] == 'sf1a.0')
+    current = next(r['current_a'] for r in ns['sextupole_trim_summary'] if r['element_name'] == 'sf1a.0')
     assert line[current] > 0.
     assert line['qf2a.0'].k1 == pytest.approx(.2 * 1.05 + .002)
     assert line['sf1a.0'].k2 == pytest.approx(.3 + .03)

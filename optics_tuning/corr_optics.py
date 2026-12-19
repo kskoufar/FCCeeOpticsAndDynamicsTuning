@@ -5,12 +5,12 @@ from types import SimpleNamespace
 import numpy as np
 import xtrack as xt
 
-from optics_tuning.correction_optimizer import CorrectionOptimizer
+from optics_tuning.correction_optimizer import correction_optimizer
 from optics_tuning.response_builders import normal_quadrupole_response
 from optics_tuning import corr_tune
 
 
-DEFAULT_OPTICS_CORR_SETTINGS = SimpleNamespace(
+default_optics_corr_settings = SimpleNamespace(
     beta_err_rms_tol=0.03,
     beta_err_max_tol=0.5,
     tune_tol=1e-5,
@@ -31,7 +31,7 @@ def build_opt_corr_optimizer(line, reference, *, knobs, observation_names,
                              interaction_points, ip_names, settings=None, **twiss_kwargs):
     """Build a correction optimizer with local targets, response and diagnostics."""
     if settings is None:
-        settings = copy(DEFAULT_OPTICS_CORR_SETTINGS)
+        settings = copy(default_optics_corr_settings)
     ip_indices = reference.rows.indices[ip_names]
     ip_names = set(ip_names)
     ip_s = reference['s', interaction_points]
@@ -90,7 +90,7 @@ def build_opt_corr_optimizer(line, reference, *, knobs, observation_names,
                        weight=1000., tol=1e-15, tag='qy')
     targets.append(target)
 
-    optimizer = CorrectionOptimizer(
+    optimizer = correction_optimizer(
         line=line, reference_twiss=reference, settings=settings,
         method='4d', delta0=0., chrom=False, radiation_integrals=False,
         allow_twiss_failure=False,

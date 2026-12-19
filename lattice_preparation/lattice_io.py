@@ -1,6 +1,5 @@
-"""Locate model inputs, read tagged ACC-model data and save the lines, parameters and report."""
+"""Locate model inputs, load tagged ACC-model lattices and save the lines, parameters and report."""
 
-import json
 import re
 from pathlib import Path
 from shutil import copyfile, rmtree
@@ -8,38 +7,12 @@ from tempfile import TemporaryDirectory
 from urllib.parse import quote, urlencode
 from urllib.request import urlopen
 
-import yaml
-
-if __package__:
-    from . import metadata_report
-else:
-    import metadata_report
-
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-MODEL_DEFINITIONS_ROOT = PROJECT_ROOT / 'model_definitions'
-ACC_MODEL_API = 'https://gitlab.cern.ch/api/v4/projects/acc-models%2Ffcc%2Facc-models-fcc-ee/repository'
-CIRCUIT_REPOSITORY = 'https://github.com/skostogl/fcc-ee-magnet-catalogue'
+from shared import paths
+from shared.paths import acc_model_api, local_definition_path, machine_parameters_input_path, read_yaml, write_yaml
+from . import metadata_report
 
 
-# Local model definitions
-
-def local_definition_path(model, mode, kind):
-    """Build the base YAML path for this model, mode and input kind."""
-    return MODEL_DEFINITIONS_ROOT / model / mode / kind / f'fccee_{mode}_{kind}.yaml'
-
-
-def machine_parameters_input_path(model, mode):
-    """Return the machine-parameter input YAML for this model and operating mode."""
-    folder = MODEL_DEFINITIONS_ROOT / model / mode / 'machine_parameters'
-    return folder / f'fccee_{mode}_machine_parameters_input.yaml'
-
-
-def read_yaml(path):
-    """Read editable model definitions as ordinary Python values."""
-    return yaml.safe_load(Path(path).read_text())
-
-
-class LatticeInputs:
+class lattice_inputs:
     """Keep the files used by one preparation, including interactive changes to the YAML paths."""
 
     def __init__(self, beam, line_name, lattice, strengths, opposing_name, opposing_files):
@@ -64,22 +37,15 @@ class LatticeInputs:
         return data
 
 
-def write_yaml(path, data):
-    """Write YAML in dictionary order and create the parent folder if needed."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(data, sort_keys=False))
-
-
 def create_model_folders(model_tag, mode):
     """Create missing input directories and return model_definitions/<model_tag>/<mode>."""
-    folder = MODEL_DEFINITIONS_ROOT / model_tag / mode
+    folder = paths.model_definitions_root / model_tag / mode
     for kind in ('circuits', 'errors', 'knobs', 'machine_parameters'):
         (folder / kind).mkdir(parents=True, exist_ok=True)
     return folder
 
 
-# Tagged ACC-model lattice and operating points
+# Tagged ACC-model lattice
 
 
 def _get_model_file(model, source, path):
@@ -88,7 +54,7 @@ def _get_model_file(model, source, path):
         return path
 
     query = urlencode({'ref': model, 'lfs': 'true'})
-    url = f'{ACC_MODEL_API}/files/{quote(source, safe="")}/raw?{query}'
+    url = f'{acc_model_api}/files/{quote(source, safe="")}/raw?{query}'
     with urlopen(url, timeout=30) as response:
         contents = response.read()
     # Publish only a complete file so an interrupted download can be retried.
@@ -105,7 +71,7 @@ def get_model_paths(model, mode, local_model=None):
     optics = f'optics_{mode}.json'
     acc_optics = f'strengths/{optics}'
     if local_model is None:
-        root = MODEL_DEFINITIONS_ROOT / model
+        root = paths.model_definitions_root / model
         geometry = _get_model_file(model, 'fccee.json', root / 'fccee.json')
         strengths = _get_model_file(model, acc_optics, root / mode / optics)
         return geometry, strengths
@@ -182,62 +148,8 @@ def load_opposing_beam_model(loaded_model, model, mode, opposing_beam, *, local_
             # Keep the opposing beam line's knobs and error variables independent of the first line.
             return line.copy(), name, None
     if prepare_both:
-        raise ValueError("BEAM='both' needs both positron and electron lattices")
+        raise ValueError("beam_selection='both' needs both positron and electron lattices")
     return None, None, None
-
-
-def find_parameter_script(tag):
-    """Find generate_parameter_table.py in generate_models at this tag, with or without a step number."""
-    script_name = re.compile(r'(?:[0-9]+[a-z]?_)?generate_parameter_table\.py')
-    matches = []
-    page = 1
-    while True:
-        query = urlencode({'path': 'generate_models', 'ref': tag, 'per_page': 100, 'page': page})
-        url = f'{ACC_MODEL_API}/tree?{query}'
-        with urlopen(url, timeout=30) as response:
-            entries = json.load(response)
-        for entry in entries:
-            if entry['type'] == 'blob' and script_name.fullmatch(entry['name']):
-                matches.append(entry['path'])
-        if len(entries) < 100:
-            break
-        page += 1
-    if len(matches) != 1:
-        raise ValueError(f'{tag}: expected one generate_parameter_table.py in generate_models, found {matches}')
-    return matches[0]
-
-
-def _tagged_source_lines(tag, filename):
-    """Yield lines in small batches using GitLab's line-range endpoint."""
-    url = f'{ACC_MODEL_API}/files/{quote(filename, safe="")}/blame'
-    start = 1
-    batch_size = 24
-    while True:
-        query = urlencode({'ref': tag, 'range[start]': start, 'range[end]': start + batch_size - 1})
-        with urlopen(f'{url}?{query}', timeout=30) as response:
-            groups = json.load(response)
-        lines = [line for group in groups for line in group['lines']]
-        yield from lines
-        if len(lines) < batch_size:
-            return
-        start += batch_size
-
-
-def get_mode_definitions(tag):
-    """Read the tagged mode_dict declarations and stop when the calculation resumes."""
-    source = find_parameter_script(tag)
-    block = []
-    for line in _tagged_source_lines(tag, source):
-        if line.startswith('mode_dict'):
-            block.append(line)
-        elif block:
-            # A dictionary can span several lines, with comments between operating points.
-            if line.strip() and not line.startswith((' ', '\t', '#', '}', ']', ')')):
-                break
-            block.append(line)
-    if not block:
-        raise ValueError(f'{tag}: no mode_dict operating points in the parameter-table source')
-    return '\n'.join(block)
 
 
 # Prepared lattice and run parameters
@@ -249,16 +161,10 @@ def input_file_names(**files):
         if path is None:
             continue
         path = Path(path).expanduser().resolve()
-        if path.is_relative_to(PROJECT_ROOT):
-            path = path.relative_to(PROJECT_ROOT)
+        if path.is_relative_to(paths.project_root):
+            path = path.relative_to(paths.project_root)
         names[key] = str(path)
     return names
-
-
-def lens_strengths(line):
-    """Read the strength of every beam-beam lens on the selected line."""
-    names = line.get_table().rows.match(element_type='BeamBeamBiGaussian3D').env_name
-    return {name: float(line[name].scale_strength) for name in names}
 
 
 def build_run_parameters(outputs, model, mode, inputs, ramp):
@@ -266,15 +172,15 @@ def build_run_parameters(outputs, model, mode, inputs, ramp):
     records = {}
     for beam, (line, matched, final) in outputs.items():
         opposing_beam = 'e' if beam == 'p' else 'p'
-        paths = input_file_names(**inputs.files[beam], **inputs.shared,
-                                 machine_parameters_input=machine_parameters_input_path(model, mode))
-        rf = dict(cavities=final['rf_cavities'], frequency_Hz=final['rf_frequency'],
-                  voltage_V=final['rf_voltage'])
+        input_paths = input_file_names(**inputs.files[beam], **inputs.shared,
+                                       machine_parameters_input=machine_parameters_input_path(model, mode))
+        rf = dict(cavities=final['rf_cavities'], frequency_hz=final['rf_frequency'],
+                  voltage_v=final['rf_voltage'])
         beam_beam = dict(collisions=ramp is not None, ramp_strength=None)
         errors = line.metadata.get('tuning_errors', {})
         history = errors.get('installations', [])
         first = history[0] if history else errors  # Older lines stored the first seed directly.
-        record = dict(model=model, mode=mode, line_name=inputs.names[beam], input_files=paths,
+        record = dict(model=model, mode=mode, line_name=inputs.names[beam], input_files=input_paths,
                       error_seed=first.get('seed'),
                       rf=rf, beam_beam=beam_beam, beam_parameters=final.copy())
         if ramp is not None:
@@ -295,12 +201,13 @@ def save_lattice(line, path, *, omit_metadata=()):
     explicitly so ordinary xt.load() restores the prepared inactive machine.
     """
     import xtrack as xt
+    from .beam_beam import get_beam_beam_lens_strengths
 
     data = line.to_dict(include_version=True)
     if 'metadata' in data:
         kept = {key: value for key, value in data['metadata'].items() if key not in omit_metadata}
         data['metadata'] = metadata_report.current_error_metadata(kept)
-    strengths = lens_strengths(line)
+    strengths = get_beam_beam_lens_strengths(line)
     for name, strength in strengths.items():
         data['elements'][name]['scale_strength'] = strength
     # Keep the magnet and harmonic order in the reports after a reload.
@@ -336,7 +243,7 @@ def _study_suffix(filename):
 
 def metadata_report_name(filename):
     """Return the HTML filename shared by the selected beams."""
-    return f'FCCee_lattice_metadata{_study_suffix(filename)}.html'
+    return f'fccee_lattice_metadata{_study_suffix(filename)}.html'
 
 
 def save_prepared_lattices(filename, outputs, *, save_metadata=None):
@@ -346,11 +253,11 @@ def save_prepared_lattices(filename, outputs, *, save_metadata=None):
     filename = Path(filename)
     extension = '.json.gz' if filename.name.endswith('.json.gz') else '.json'
     if filename.parent != Path('.') or not filename.name.endswith(extension):
-        raise ValueError('OUTPUT_FILE must be a .json.gz or .json filename')
+        raise ValueError('output_file must be a .json.gz or .json filename')
     stem = filename.name.removesuffix(extension)
     parameter_stem = 'prepared_machine_parameters' + _study_suffix(filename)
     omit_metadata = metadata_report.omitted_keys(save_metadata)
-    folders = {PROJECT_ROOT / 'prepared_lattices' / record['model'] / record['mode']
+    folders = {paths.project_root / 'prepared_lattices' / record['model'] / record['mode']
                for _, record in outputs.values()}
     if len(folders) != 1:
         raise ValueError('A preparation requires one model and operating mode')
@@ -358,7 +265,7 @@ def save_prepared_lattices(filename, outputs, *, save_metadata=None):
     report = folder / metadata_report_name(filename)
     staging = folder / f'.{stem}.saving'
 
-    paths = {}
+    saved_paths = {}
     files = []
     beams = []
     staging.mkdir(parents=True)
@@ -367,7 +274,7 @@ def save_prepared_lattices(filename, outputs, *, save_metadata=None):
             suffix = f'_{beam}' if len(outputs) > 1 else ''
             lattice = folder / f'{stem}{suffix}{extension}'
             parameters = folder / f'{parameter_stem}{suffix}.yaml'
-            paths[beam] = lattice, parameters
+            saved_paths[beam] = lattice, parameters
 
             strengths = save_lattice(line, staging / lattice.name, omit_metadata=omit_metadata)
             record = dict(record, beam_beam=dict(record.get('beam_beam', {}), saved_lens_strengths=strengths))
@@ -383,7 +290,7 @@ def save_prepared_lattices(filename, outputs, *, save_metadata=None):
         _replace_prepared_files(files)
     finally:
         rmtree(staging)
-    return paths
+    return saved_paths
 
 
 def save_prepared_lattice(line, filename, parameters, *, save_metadata=None):

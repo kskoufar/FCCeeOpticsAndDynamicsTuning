@@ -15,10 +15,10 @@ def omitted_keys(settings):
         return set()
     keys = {'magnets_by_family', 'correction_knobs', 'tuning_errors', 'nominal_fields'}
     if not isinstance(settings, dict):
-        raise ValueError('SAVE_METADATA must be a dictionary of True or False values')
+        raise ValueError('save_metadata must be a dictionary of True or False values')
     for key, enabled in settings.items():
         if key not in keys or not isinstance(enabled, bool):
-            raise ValueError(f'Invalid SAVE_METADATA setting {key!r} = {enabled!r}')
+            raise ValueError(f'Invalid save_metadata setting {key!r} = {enabled!r}')
     return {key for key, enabled in settings.items() if not enabled}
 
 
@@ -33,10 +33,7 @@ def _file_info(path):
 
 def magnet_connections(line):
     """Build the report's knob-to-magnet rows without adding them to line.metadata."""
-    if __package__:
-        from .knobs import knob_magnet_groups
-    else:
-        from knobs import knob_magnet_groups
+    from .knobs import knob_magnet_groups
 
     records = line.metadata.get('correction_knobs', {})
     rows = {}
@@ -59,12 +56,8 @@ def current_error_metadata(metadata):
     errors = metadata.get('tuning_errors', {})
     if not errors:
         return metadata
-    if __package__:
-        from .errors import (compact_alignment, compact_bpm_sample, compact_trim_model,
-                             field_setting_record, migrate_installations, store_bpm_alignment_variables)
-    else:
-        from errors import (compact_alignment, compact_bpm_sample, compact_trim_model,
-                            field_setting_record, migrate_installations, store_bpm_alignment_variables)
+    from .errors import (compact_alignment, compact_bpm_sample, compact_trim_model,
+                         field_setting_record, migrate_installations, store_bpm_alignment_variables)
 
     current = errors.copy()
     migrate_installations(current)
@@ -89,12 +82,8 @@ def current_error_metadata(metadata):
 
 def _report_metadata(line):
     """List error controls and expand magnet records for the report and its JSON download."""
-    if __package__:
-        from .errors import (error_knob_names, expanded_alignment, expanded_field_errors,
-                             expanded_trim_model, get_bpm_alignment_variables)
-    else:
-        from errors import (error_knob_names, expanded_alignment, expanded_field_errors,
-                            expanded_trim_model, get_bpm_alignment_variables)
+    from .errors import (error_knob_names, expanded_alignment, expanded_field_errors,
+                         expanded_trim_model, get_bpm_alignment_variables)
 
     metadata = current_error_metadata(line.metadata)
     if 'tuning_errors' not in metadata:
@@ -143,4 +132,4 @@ def write_report(path, beams):
     """Embed both the data and viewer in a single file that works offline."""
     template = Path(__file__).with_name('metadata_report_template.html').read_text(encoding='utf-8')
     data = json.dumps(beams, separators=(',', ':')).replace('<', r'\u003c')
-    path.write_text(template.replace('__BEAM_DATA__', data), encoding='utf-8')
+    path.write_text(template.replace('__beam_data__', data), encoding='utf-8')

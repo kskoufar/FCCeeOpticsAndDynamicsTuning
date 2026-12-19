@@ -24,14 +24,14 @@ import numpy as np
 from lattice_preparation.errors import get_bpm_alignment
 
 
-SOURCE = ('https://indico.cern.ch/event/1704042/contributions/7166876/'
+source = ('https://indico.cern.ch/event/1704042/contributions/7166876/'
           'attachments/3307462/5918024/LCC_tuning02072026.pdf')
-REFERENCE_RADIUS = 0.010
-TRUNCATION = 2.5
-AXES = {'dx': 'shift_x', 'dy': 'shift_y', 'ds': 'shift_s', 'roll': 'rot_s_rad'}
+reference_radius = 0.010
+truncation = 2.5
+axes = {'dx': 'shift_x', 'dy': 'shift_y', 'ds': 'shift_s', 'roll': 'rot_s_rad'}
 
 # x/y/s in metres, roll in radians, relative main-strength error.
-SIGMAS = {
+sigmas_by_category = {
     'arc_quad': {'dx': 50e-6, 'dy': 50e-6, 'ds': 100e-6, 'roll': 50e-6, 'relative_strength': 10e-4},
     'arc_sext': {'dx': 50e-6, 'dy': 50e-6, 'ds': 100e-6, 'roll': 50e-6, 'relative_strength': 2e-4},
     'arc_dipole': {'dx': 1e-3, 'dy': 1e-3, 'ds': 500e-6, 'roll': 1e-3, 'relative_strength': 10e-4},
@@ -41,29 +41,29 @@ SIGMAS = {
     'fd_to_cs': {'dx': 50e-6, 'dy': 50e-6, 'ds': 100e-6, 'roll': 50e-6, 'relative_strength': 1e-4},
     'straight_other': {'dx': 100e-6, 'dy': 100e-6, 'ds': 100e-6, 'roll': 100e-6, 'relative_strength': 2e-4},
 }
-GIRDER_SIGMAS = {'dx': 150e-6, 'dy': 150e-6, 'ds': 500e-6, 'roll': 150e-6}
-BPM_SIGMAS = {'dx': 10e-6, 'dy': 10e-6, 'roll': 1000e-6}
+girder_sigmas = {'dx': 150e-6, 'dy': 150e-6, 'ds': 500e-6, 'roll': 150e-6}
+bpm_sigmas = {'dx': 10e-6, 'dy': 10e-6, 'roll': 1000e-6}
 # Main-order entries implement dk/k ONCE.
-ARC_DIPOLE = {
+arc_dipole = {
     'b1': {'systematic': 0, 'random_sigma': 10}, 'b2': {'systematic': 0, 'random_sigma': 5},
     'a2': {'systematic': 1, 'random_sigma': 2}, 'b3': {'systematic': 0.5, 'random_sigma': 0.5},
     'a3': {'systematic': 0.5, 'random_sigma': 0}, 'b4': {'systematic': 0.5, 'random_sigma': 0.5},
     'a4': {'systematic': 0.1, 'random_sigma': 0.1},
 }
-ARC_QUAD = {'b2': {'systematic': 0, 'random_sigma': 10}, 'a2': {'systematic': 0, 'random_sigma': 12}}
+arc_quad = {'b2': {'systematic': 0, 'random_sigma': 10}, 'a2': {'systematic': 0, 'random_sigma': 12}}
 
 
 def truncated_normal(rng):
     """Reject tails, rather than clipping or renormalizing the truncated RMS."""
     while True:
         value = float(rng.normal())
-        if abs(value) <= TRUNCATION:
+        if abs(value) <= truncation:
             return value
 
 
 def relative_coefficient(units, n, main_order):
     """n and main_order are zero based; result multiplies main_strength."""
-    return (1e-4 * units * REFERENCE_RADIUS**(main_order - n)
+    return (1e-4 * units * reference_radius**(main_order - n)
             * factorial(n) / factorial(main_order))
 
 
@@ -199,19 +199,19 @@ def install_errors(line, seed=12345):
             support = nearest['names'][0]
         group['girder'] = support
         if support is not None and support not in girder_records:
-            girder_records[support] = [GIRDER_SIGMAS[label] * truncated_normal(rng)
-                                       for label in AXES]
+            girder_records[support] = [girder_sigmas[label] * truncated_normal(rng)
+                                       for label in axes]
 
     for group in groups:
         category, order = group['category'], group['order']
-        sigmas = SIGMAS[category]
-        draws = [sigmas[label] * truncated_normal(rng) for label in AXES]
+        sigmas = sigmas_by_category[category]
+        draws = [sigmas[label] * truncated_normal(rng) for label in axes]
         support = group['girder']
         record = dict(category=category, names=group['names'], girder=support,
                       arc_index=group['arc_index'], alignment=draws, field_units={})
         records[group['names'][0]] = record
         alignment = []
-        for ii, label in enumerate(AXES):
+        for ii, label in enumerate(axes):
             expr = draws[ii] * align * knob(f'on_error_{category}_{label}')
             if support is not None:
                 expr += girder_records[support][ii] * girder * knob(f'on_error_girder_{label}')
@@ -229,7 +229,7 @@ def install_errors(line, seed=12345):
             alignment[1] += field * knob('on_error_arc_quad_a1') * knob('on_error_field_k0s') * magnetic_centre[2] * random
 
         for name in group['names']:
-            for attr, expr in zip(AXES.values(), alignment):
+            for attr, expr in zip(axes.values(), alignment):
                 old = getattr(env.ref[name], attr)
                 baseline = old._expr if old._expr is not None else old._get_value()
                 setattr(env.ref[name], attr, baseline + expr)
@@ -237,9 +237,9 @@ def install_errors(line, seed=12345):
                 env[name].main_order = order
 
         if category == 'arc_dipole':
-            harmonics = ARC_DIPOLE
+            harmonics = arc_dipole
         elif category == 'arc_quad':
-            harmonics = ARC_QUAD
+            harmonics = arc_quad
         elif category == 'arc_sext':
             # The linked trim-coil presentation identifies 8 units for SD,
             # 20 for SF (not the ambiguous order of the slide-7 footnote).
@@ -277,8 +277,8 @@ def install_errors(line, seed=12345):
             raise ValueError(f'Cannot identify BPM parent: {name}')
         bpm_variables[name] = {}
         bpm_samples[name] = {}
-        for label, sigma in BPM_SIGMAS.items():
-            attr = AXES[label]
+        for label, sigma in bpm_sigmas.items():
+            attr = axes[label]
             sample = sigma * truncated_normal(rng)
             variable = f'err_{name}_{label}'
             # Offsets are residual post-BBA: use the displaced magnetic centre.
@@ -294,8 +294,8 @@ def install_errors(line, seed=12345):
             bpm_samples[name][attr] = sample
 
     line.metadata['tuning_errors'] = dict(
-        source=SOURCE, slide=7, seed=seed, reference_radius_m=REFERENCE_RADIUS,
-        gaussian_cut=TRUNCATION, knobs=sorted(knob_names),
+        source=source, slide=7, seed=seed, reference_radius_m=reference_radius,
+        gaussian_cut=truncation, knobs=sorted(knob_names),
         counts=dict(Counter(g['category'] for g in groups)),
         magnets=records, girders=girder_records, bpm_samples=bpm_samples,
         bpm_alignment_variables=bpm_variables,

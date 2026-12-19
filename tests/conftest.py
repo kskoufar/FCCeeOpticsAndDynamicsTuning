@@ -8,9 +8,9 @@ import xobjects as xo
 import xpart as xp
 import xtrack as xt
 
-import lattice_io
 from error_records import mapping_for, original_error_definitions
-from lattice_io import read_yaml, write_yaml
+from shared import paths
+from shared.paths import read_yaml, write_yaml
 
 
 @pytest.fixture
@@ -110,7 +110,7 @@ def model_input(tmp_path, monkeypatch, temp_context_default_func):
                   'SD1A': ['sd1a.0'], 'SD2A': ['sd2a.0'], 'B': ['b']},
         circuits={}, regions={'ARC12': ['qf2a.0', 'qd1a.0', 'sf1a.0', 'sf2a.0',
                                        'sd1a.0', 'sd2a.0', 'b']}, individually_powered=['b'],
-        source=dict(repository=lattice_io.CIRCUIT_REPOSITORY, ref='main',
+        source=dict(repository=paths.circuit_repository, ref='main',
                     file='LCC_108/FCC_Magnet_Report_z_beam_1.xlsx'))
     circuits_path = path.parent.parent / 'circuits' / 'fccee_z_circuits_beam_1.yaml'
     circuits_path.parent.mkdir()
@@ -122,10 +122,10 @@ def model_input(tmp_path, monkeypatch, temp_context_default_func):
         if kind == 'knobs':
             recipe = read_yaml(source)
             # The synthetic ring has no SDY or SFX magnets for the IP dispersion knobs.
-            for section in ('IP_DY', 'IP_DPY', 'IP_F1001', 'IP_F1010', 'IP_WAIST'):
+            for section in ('ip_dy', 'ip_dpy', 'ip_f1001', 'ip_f1010', 'ip_waist'):
                 recipe[section]['knobs'] = []
             # This single-line fixture has plain family variable names.
-            for group in ('TUNE', 'CHROMATICITY', 'SECOND_ORDER_CHROMATICITY'):
+            for group in ('tune', 'chromaticity', 'second_order_chromaticity'):
                 for command in recipe[group]['knobs']:
                     for selector in command['targets']:
                         for key, value in selector.items():
@@ -137,14 +137,14 @@ def model_input(tmp_path, monkeypatch, temp_context_default_func):
     magnet_bore_definitions = read_yaml(source)
     # This synthetic ring puts its magnets in one wrapping interval.
     start, end = 'end_straight_start_ds_ipl', 'end_ds_start_straight_ipa'
-    magnet_bore_definitions['REGION_BOUNDARIES'] = {
+    magnet_bore_definitions['region_boundaries'] = {
         'z_p': {'ARC12': [start, end]},
         'z_e': {'ARC12': [end, start]}}
     write_yaml(circuits_path.parent / source.name, magnet_bore_definitions)
     # Source-comparison cases use independent test data, not old model revisions.
     write_yaml(path.parent.parent / 'errors/original_errors.yaml', original_error_definitions())
 
-    monkeypatch.setattr(lattice_io, 'MODEL_DEFINITIONS_ROOT', tmp_path / 'model_definitions')
+    monkeypatch.setattr(paths, 'model_definitions_root', tmp_path / 'model_definitions')
     return path
 
 

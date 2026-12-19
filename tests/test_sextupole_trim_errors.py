@@ -8,14 +8,13 @@ import pytest
 from scipy.constants import c
 import xtrack as xt
 
-import errors
-import knobs
-from lattice_io import read_yaml
+from lattice_preparation import errors, knobs
+from shared.paths import read_yaml
 
 
 def make_model(charge=1., *, install_coupling=True, install_static=True):
     path = Path(__file__).resolve().parents[1] / 'model_definitions/LCC_108.4.0/z/errors/fccee_z_errors.yaml'
-    response = read_yaml(path)['SKEW_TRIM_COIL_INDUCED_ERRORS']
+    response = read_yaml(path)['skew_trim_coil_induced_errors']
     env = xt.Environment()
     rigidity = 45.6e9 / c
     for family, strength in [('ksf1', 2 * 23.4 / rigidity), ('ksf2', .2),
@@ -29,10 +28,10 @@ def make_model(charge=1., *, install_coupling=True, install_static=True):
     mapping = {family: [dict(circuit='c', region='DS1R', category=category, elements=[name])]
                for family, name, category in [('SF1A', 'sf', 'arc_sextupole'),
                  ('SD1A', 'sd', 'arc_sextupole'), ('SFIR', 'ir', 'fd_to_cs_sextupole')]}
-    definitions = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01, units='1e-4'),
-        FIELD_ERRORS=[dict(elements=['sf', 'sd'], harmonics=dict(
+    definitions = dict(truncation=2.5, field_error_defaults=dict(reference_radius=.01, units='1e-4'),
+        field_errors=[dict(elements=['sf', 'sd'], harmonics=dict(
             b3=dict(systematic=20., random_sigma=.2), a4=dict(systematic=-.1)))],
-        SKEW_TRIM_COIL_INDUCED_ERRORS=deepcopy(response))
+        skew_trim_coil_induced_errors=deepcopy(response))
     if install_static:
         errors.install_errors(line, definitions, mapping)
     if install_coupling:
@@ -46,7 +45,7 @@ def expected_response(family, current, field):
         return 0., 0.
     bounded = np.clip(current, -3.1, 3.1)
     u = bounded / 3.1
-    if family == 'SF':
+    if family == 'sf':
         b1 = np.clip(-5.98 * u**2 - 3.12 * u**4, -9.05, 0.)
         bounds = (-400., 400.)
     else:
@@ -80,23 +79,23 @@ def test_108_trim_fields_follow_each_modes_plotted_curves(charge, mode, energy, 
     root = Path(__file__).resolve().parents[1] / 'model_definitions/LCC_108.4.0'
     recipe = read_yaml(root / mode / 'errors' / f'fccee_{mode}_errors.yaml')
     rows = errors.install_sextupole_trim_errors(line, recipe, mapping)
-    assert {row['calibration_family'] for row in rows} == {'SF', 'SD'}
+    assert {row['calibration_family'] for row in rows} == {'sf', 'sd'}
     assert line['on_error_field'] == 0.
     line['on_coupling_corr'] = 1.
-    limit = recipe['SKEW_TRIM_COIL_INDUCED_ERRORS']['response_current_limit_A']
+    limit = recipe['skew_trim_coil_induced_errors']['response_current_limit_a']
     for row in rows:
-        _, b1, a4 = sf if row['calibration_family'] == 'SF' else sd
+        _, b1, a4 = sf if row['calibration_family'] == 'sf' else sd
         assert line[row['b1']] == 0.
         assert line[row['a4']] == pytest.approx(-.0225)
         for sign in (-1, 1):
             set_current(line, row, sign * current)
-            assert line[row['current_A']] == pytest.approx(sign * current)
+            assert line[row['current_a']] == pytest.approx(sign * current)
             assert line[row['b1']] == pytest.approx(b1, rel=.04, abs=.08)
             assert line[row['a4']] == pytest.approx(-sign * a4, rel=.05)
             set_current(line, row, sign * limit)
             at_limit = [line[row['b1']], line[row['a4']]]
             if mode == 'z':
-                cap = 400 if row['calibration_family'] == 'SF' else 800
+                cap = 400 if row['calibration_family'] == 'sf' else 800
                 assert line[row['a4']] == pytest.approx(-sign * cap)
             set_current(line, row, sign * 2 * limit)
             assert [line[row['b1']], line[row['a4']]] == pytest.approx(at_limit)
@@ -107,7 +106,7 @@ def expected_integrated(line, row):
     rigidity = float(line.particle_ref.p0c[0] / c / line.particle_ref.q0)
     main = float(element.k2) * float(element.length)
     field = abs(rigidity * float(element.k2) / 2)
-    b1, a4 = expected_response(row['calibration_family'], float(line[row['current_A']]), field)
+    b1, a4 = expected_response(row['calibration_family'], float(line[row['current_a']]), field)
     return b1, a4, 1e-4 * b1 * .01**2 * main / 2, 1e-4 * a4 * 3 / .01 * main
 
 
@@ -140,18 +139,18 @@ def test_switchless_skew_trim_coil_uses_the_command_current_after_reload(tmp_pat
     row = next(row for row in rows if row['element_name'] == 'sf')
     command = set_current(line, row, 1.5)
     assert line['sf'].ksl[1] == pytest.approx(2e-4 + command)
-    assert line[row['current_A']] == pytest.approx(1.5)
-    assert line[row['b1']] == pytest.approx(expected_response('SF', 1.5, 23.4)[0])
+    assert line[row['current_a']] == pytest.approx(1.5)
+    assert line[row['b1']] == pytest.approx(expected_response('sf', 1.5, 23.4)[0])
     path = tmp_path / 'ungated_coil.json'
     line.to_json(path)
     line = xt.load(path, with_progress=False)
     assert errors.install_sextupole_trim_errors(line, definitions, mapping) == rows
     set_current(line, row, -.75)
-    assert line[row['current_A']] == pytest.approx(-.75)
+    assert line[row['current_a']] == pytest.approx(-.75)
 
 
 @pytest.mark.parametrize('charge', [1., -1.])
-@pytest.mark.parametrize('family, name', [('SF', 'sf'), ('SD', 'sd')])
+@pytest.mark.parametrize('family, name', [('sf', 'sf'), ('sd', 'sd')])
 def test_live_fields_follow_only_the_actual_coupling_command(charge, family, name):
     line, definitions, mapping = make_model(charge)
     baseline = line.copy()
@@ -167,13 +166,13 @@ def test_live_fields_follow_only_the_actual_coupling_command(charge, family, nam
         command = set_current(line, row, current)
         baseline[row['knob']] = command
         line['on_error_field'] = baseline['on_error_field'] = 1.
-        assert line[row['current_A']] == pytest.approx(current)
+        assert line[row['current_a']] == pytest.approx(current)
         assert line[row['knob']] == command  # The requested correction is not clipped.
         assert line[name].ksl[1] == pytest.approx(2e-4 + command)
         b1, a4, dipole, octupole = expected_integrated(line, row)
         assert line[row['b1']] == pytest.approx(b1)
         assert line[row['a4']] == pytest.approx(a4)
-        bounds = definitions['SKEW_TRIM_COIL_INDUCED_ERRORS']['families'][family]
+        bounds = definitions['skew_trim_coil_induced_errors']['families'][family]
         for harmonic in ('b1', 'a4'):
             low, high = bounds['harmonics'][harmonic]['limits']
             assert low <= line[row[harmonic]] <= high
@@ -181,7 +180,7 @@ def test_live_fields_follow_only_the_actual_coupling_command(charge, family, nam
         assert line[name].ksl[3] - baseline[name].ksl[3] == pytest.approx(octupole, abs=1e-18, rel=1e-12)
     # Coupling off means zero current; the approved a4 intercept is retained.
     line['on_coupling_corr'] = 0.
-    assert line[row['current_A']] == 0.
+    assert line[row['current_a']] == 0.
     assert line[row['b1']] == 0.
     assert line[row['a4']] == -.0225
     assert line['ir'].knl[0] == baseline['ir'].knl[0]
@@ -256,7 +255,7 @@ def test_json_reload_preserves_dynamic_caps_and_physical_kicks(tmp_path, sliced)
             line[row['knob']] = baseline[row['knob']] = command
             for model in (loaded, line, baseline):
                 model['on_error_field'] = 1.
-            for component in ('current_A', 'b1', 'a4'):
+            for component in ('current_a', 'b1', 'a4'):
                 assert loaded[row[component]] == pytest.approx(line[row[component]])
             _, _, dipole, octupole = expected_integrated(loaded, row)
             name = row['element_name']
@@ -280,7 +279,7 @@ def test_json_reload_preserves_dynamic_caps_and_physical_kicks(tmp_path, sliced)
 def test_disjoint_models_and_later_static_fields_preserve_earlier_errors(install_static):
     line, definitions, mapping = make_model(install_static=install_static)
     sf = deepcopy(definitions)
-    sf['SKEW_TRIM_COIL_INDUCED_ERRORS']['families'].pop('SD')
+    sf['skew_trim_coil_induced_errors']['families'].pop('sd')
     first = errors.install_sextupole_trim_errors(line, sf, mapping)
     assert line['on_error_field'] == 0.
     assert line['on_error_field_systematic'] == 1.
@@ -288,7 +287,7 @@ def test_disjoint_models_and_later_static_fields_preserve_earlier_errors(install
         assert 'on_error_alignment' not in line.vars
     previous_functions = deepcopy(line.functions._value.to_dict())
     sd = deepcopy(definitions)
-    sd['SKEW_TRIM_COIL_INDUCED_ERRORS']['families'].pop('SF')
+    sd['skew_trim_coil_induced_errors']['families'].pop('sf')
     second = errors.install_sextupole_trim_errors(line, sd, mapping)
     assert len(first) == len(second) == 1
     models = line.metadata['tuning_errors']['sextupole_trim_errors']
@@ -318,14 +317,14 @@ def test_absent_unselected_and_excluded_models_add_nothing(capsys):
     empty = xt.Line(elements={'d': xt.Drift(length=1.)})
     assert errors.install_sextupole_trim_errors(empty, {}, {}) == []
     line, definitions, mapping = make_model()
-    definitions['EXCLUDED_ELEMENTS'] = ['sf', 'sd']
-    definitions['SKEW_TRIM_COIL_INDUCED_ERRORS']['reference_radius'] = np.inf
+    definitions['excluded_elements'] = ['sf', 'sd']
+    definitions['skew_trim_coil_induced_errors']['reference_radius'] = np.inf
     before = deepcopy(line.to_dict())
     records = errors.install_sextupole_trim_errors(line, definitions, mapping)
     assert records == []
     errors.print_trim_selection_counts(definitions, records)
     output = capsys.readouterr().out
-    assert 'SF: 0 sextupoles' in output and 'SD: 0 sextupoles' in output
+    assert 'sf: 0 sextupoles' in output and 'sd: 0 sextupoles' in output
     np.testing.assert_equal(line.to_dict(), before)
 
 
@@ -345,7 +344,7 @@ def test_reload_recognizes_a_coil_recorded_by_the_previous_installer(tmp_path, k
     line.to_json(path)
     loaded = xt.load(path, with_progress=False)
     # Reordering polynomial powers in the YAML describes the same calibration.
-    b1 = definitions['SKEW_TRIM_COIL_INDUCED_ERRORS']['families']['SF']['harmonics']['b1']
+    b1 = definitions['skew_trim_coil_induced_errors']['families']['sf']['harmonics']['b1']
     b1['coefficients'] = dict(reversed(b1['coefficients'].items()))
     before = deepcopy(loaded.to_dict())
     assert errors.install_sextupole_trim_errors(loaded, definitions, mapping) == records
@@ -354,9 +353,9 @@ def test_reload_recognizes_a_coil_recorded_by_the_previous_installer(tmp_path, k
 
 def test_compact_trim_model_reconstructs_only_the_installed_harmonics():
     line, definitions, mapping = make_model(install_static=False)
-    families = definitions['SKEW_TRIM_COIL_INDUCED_ERRORS']['families']
-    del families['SF']['harmonics']['a4']
-    del families['SD']['harmonics']['b1']
+    families = definitions['skew_trim_coil_induced_errors']['families']
+    del families['sf']['harmonics']['a4']
+    del families['sd']['harmonics']['b1']
     sf, sd = errors.install_sextupole_trim_errors(line, definitions, mapping)
     model, = line.metadata['tuning_errors']['sextupole_trim_errors']
     assert model['variable_prefix'] == 'trim_error_0'
@@ -368,13 +367,13 @@ def test_compact_trim_model_reconstructs_only_the_installed_harmonics():
     expanded = errors.expanded_trim_model(model)
     assert expanded['elements'] == [sf, sd]
     assert errors.compact_trim_model(expanded) == model
-    expanded['elements'][1]['current_A'] = 'custom_sd_current'
+    expanded['elements'][1]['current_a'] = 'custom_sd_current'
     assert errors.compact_trim_model(expanded) == expanded
 
 
 def test_install_all_preserves_existing_coil_and_adds_missing_coil():
     line, definitions, mapping = make_model()
-    first, = errors.install_sextupole_trim_errors(line, dict(definitions, EXCLUDED_ELEMENTS=['sd']), mapping)
+    first, = errors.install_sextupole_trim_errors(line, dict(definitions, excluded_elements=['sd']), mapping)
     line['on_error_field'] = .7
     command = set_current(line, first, 1.5)
     strengths = (line['sf'].knl[0], line['sf'].ksl[3])
@@ -390,17 +389,17 @@ def test_install_all_preserves_existing_coil_and_adds_missing_coil():
     'calibration', 'rigidity', 'current', 'coefficient', 'clamp', 'disconnected', 'wrong_gain', 'prefix', 'lost_record'])
 def test_conflicting_coil_preserves_the_line_including_missing_coil(problem):
     line, definitions, mapping = make_model()
-    row, = errors.install_sextupole_trim_errors(line, dict(definitions, EXCLUDED_ELEMENTS=['sd']), mapping)
+    row, = errors.install_sextupole_trim_errors(line, dict(definitions, excluded_elements=['sd']), mapping)
     if problem == 'calibration':
-        definitions['SKEW_TRIM_COIL_INDUCED_ERRORS']['skew_gradient_per_ampere'] *= 2
+        definitions['skew_trim_coil_induced_errors']['skew_gradient_per_ampere'] *= 2
     elif problem == 'rigidity':
         line.particle_ref = xt.Particles(p0c=90e9, mass0=xt.ELECTRON_MASS_EV, q0=1)
     elif problem == 'current':
-        line.ref[row['current_A']] *= 2
+        line.ref[row['current_a']] *= 2
     elif problem == 'coefficient':
         line.ref[row['b1']] *= 2
     elif problem == 'clamp':
-        line.functions['trim_error_0_SF_a4'] = xt.FunctionPieceWiseLinear(x=[-1., 1.], y=[-1., 1.])
+        line.functions['trim_error_0_sf_a4'] = xt.FunctionPieceWiseLinear(x=[-1., 1.], y=[-1., 1.])
     elif problem == 'disconnected':
         line['sf'].ksl[3] = 0.
     elif problem == 'wrong_gain':
@@ -418,7 +417,7 @@ def test_conflicting_coil_preserves_the_line_including_missing_coil(problem):
 
 def test_partial_installation_on_a_line_copy_preserves_the_original_records():
     original, definitions, mapping = make_model()
-    first, = errors.install_sextupole_trim_errors(original, dict(definitions, EXCLUDED_ELEMENTS=['sd']), mapping)
+    first, = errors.install_sextupole_trim_errors(original, dict(definitions, excluded_elements=['sd']), mapping)
     line = original.copy()
     before = deepcopy(original.to_dict())
     assert errors.install_sextupole_trim_errors(line, definitions, mapping)[0] == first
@@ -437,9 +436,9 @@ def test_preflight_can_check_the_calibration_before_installing_coupling():
 def test_another_family_uses_its_own_fit_and_installed_trim():
     line, definitions, mapping = make_model()
     mapping['CHROM-A'] = mapping.pop('SFIR')
-    response = definitions['SKEW_TRIM_COIL_INDUCED_ERRORS']
+    response = definitions['skew_trim_coil_induced_errors']
     response.update(magnet_categories=['fd_to_cs_sextupole'], skew_gradient_per_ampere=.08,
-                    response_current_limit_A=2., reference_radius=.02)
+                    response_current_limit_a=2., reference_radius=.02)
     response['families'] = {'alternate': dict(family_pattern='CHROM-.*', harmonics={
         'b1': dict(coefficients={2: -4.}, limits=[-3., 0.]),
         'a4': dict(coefficients=dict(slope=-2., offset=.25), limits=[-1., 1.])})}
@@ -460,7 +459,7 @@ def test_another_family_uses_its_own_fit_and_installed_trim():
     line[knob] = .08 * float(line['ir'].length) / rigidity
     main = float(line['ir'].k2) * float(line['ir'].length)
     expected_a4 = .25 - 2. / abs(rigidity * float(line['ir'].k2) / 2.)
-    assert line[row['current_A']] == pytest.approx(1.)
+    assert line[row['current_a']] == pytest.approx(1.)
     assert line[row['b1']] == pytest.approx(-1.)
     assert line[row['a4']] == pytest.approx(expected_a4)
     assert line['ir'].knl[0] == pytest.approx(2e-6 - 1e-4 * .02**2 / 2 * main)
@@ -490,19 +489,19 @@ def test_invalid_calibration_input_does_not_partially_install(problem):
 @pytest.mark.parametrize('radius', [0., -.01, np.inf, np.nan, '0.01', True])
 def test_invalid_trim_radius_stops_before_installation(radius):
     line, definitions, mapping = make_model()
-    definitions['SKEW_TRIM_COIL_INDUCED_ERRORS']['reference_radius'] = radius
+    definitions['skew_trim_coil_induced_errors']['reference_radius'] = radius
     before = deepcopy(line.to_dict())
-    with pytest.raises(ValueError, match=r'SKEW_TRIM_COIL_INDUCED_ERRORS\.reference_radius'):
+    with pytest.raises(ValueError, match=r'skew_trim_coil_induced_errors\.reference_radius'):
         errors.install_sextupole_trim_errors(line, definitions, mapping)
     np.testing.assert_equal(line.to_dict(), before)
 
 
 def test_invalid_trim_radius_identifies_the_previous_section_name():
     line, definitions, mapping = make_model()
-    calibration = definitions.pop('SKEW_TRIM_COIL_INDUCED_ERRORS')
+    calibration = definitions.pop('skew_trim_coil_induced_errors')
     calibration['reference_radius'] = np.inf
-    definitions['SEXTUPOLE_TRIM_RESPONSE'] = calibration
-    with pytest.raises(ValueError, match=r'SEXTUPOLE_TRIM_RESPONSE\.reference_radius'):
+    definitions['sextupole_trim_response'] = calibration
+    with pytest.raises(ValueError, match=r'sextupole_trim_response\.reference_radius'):
         errors.install_sextupole_trim_errors(line, definitions, mapping)
 
 
@@ -525,7 +524,7 @@ def test_recheck_coil_response_inside_later_custom_field_factors(tmp_path):
     for definition in custom:
         knobs.install_knob(line, definition, type='scale')
     np.testing.assert_allclose([line['sf'].knl[0], line['sf'].ksl[3]], [1.2 * before[0], .8 * before[1]])
-    assert line[row['current_A']] == pytest.approx(.8)
+    assert line[row['current_a']] == pytest.approx(.8)
 
 def test_shared_weighted_command_uses_each_hosts_physical_trim(tmp_path):
     line, definitions, mapping = make_model(install_coupling=False)
@@ -546,4 +545,4 @@ def test_shared_weighted_command_uses_each_hosts_physical_trim(tmp_path):
             sign = 1 if name == 'sf' else -1
             added_skew = sign * line['gate'] * weight * line['shared_trim']
             assert line[name].ksl[1] == pytest.approx(2.e-4 + added_skew)
-            assert line[row['current_A']] == pytest.approx(rigidity * added_skew / (.043 * line[name].length))
+            assert line[row['current_a']] == pytest.approx(rigidity * added_skew / (.043 * line[name].length))

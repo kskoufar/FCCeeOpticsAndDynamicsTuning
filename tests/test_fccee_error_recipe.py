@@ -52,7 +52,7 @@ def test_sextupole_halves_share_errors_across_thin_inserts(recipe, monkeypatch):
         assert line[switch] == 0.
     line['on_error_field'] = 1.
     line['on_error_alignment'] = 1.
-    for key in recipe.AXES.values():
+    for key in recipe.axes.values():
         values = [getattr(line[n], key) for n in groups[0]['names']]
         np.testing.assert_array_equal(values, np.repeat(values[0], 4))
     errors = [line[n].knl_rel[2] for n in groups[0]['names']]

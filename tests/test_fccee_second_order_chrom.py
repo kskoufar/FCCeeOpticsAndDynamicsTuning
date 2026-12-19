@@ -146,7 +146,7 @@ def test_response_failure_restores_every_probe(module, monkeypatch):
         return xd.Table(dict(name=np.array(['ip']), particle_on_co=object(), ddqx=1., ddqy=2.), col_names=['name'])
     monkeypatch.setattr(line, 'twiss', evaluate)
     with pytest.raises(ValueError, match='negative probe'):
-        module.build_second_order_chrom_response(line, SimpleNamespace(particle_on_co=object()), knobs=knobs, step=module.DEFAULT_SECOND_ORDER_CHROM_SETTINGS.response_step)
+        module.build_second_order_chrom_response(line, SimpleNamespace(particle_on_co=object()), knobs=knobs, step=module.default_second_order_chrom_settings.response_step)
     np.testing.assert_allclose(line.get(knobs), [.3, -.4])
 
 

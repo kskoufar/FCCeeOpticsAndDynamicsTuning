@@ -13,22 +13,22 @@ import matplotlib.pyplot as plt
 import numpy as np
 import xtrack as xt
 
-from shared.paths import PROJECT_ROOT
+from shared.paths import project_root
 from optics_tuning.workflows.correction_workflow import ideal_knob_settings
 
 # Configuration (delta = (p-p0)/p0).
-HERE = PROJECT_ROOT
-INPUT = HERE / 'response_api_class' / 'machine.json'
-OUTPUT_DIR = HERE / 'analysis' / 'momentum_scan'
-DELTA_MAX = 0.01
-NUM_POINTS = 21                     # Odd, so zero is included; spacing 0.001.
-SHOW_PLOTS = True                   # Set False for batch runs.
-MAX_CONTINUATION_STEP = 5e-4
-MIN_CONTINUATION_STEP = 1e-6
-MAX_TUNE_STEP = 0.25                # Reject ambiguous/discontinuous mode branches.
-CO_SEARCH_AT = 'ipd'                # Zero-guess search at ipa fails on this seed.
-IPS = ['ipa', 'ipd', 'ipg', 'ipj']
-STEPS_R_MATRIX = dict(dx=1e-8, dpx=1e-9, dy=1e-8, dpy=1e-9,
+here = project_root
+input_file = here / 'response_api_class' / 'machine.json'
+output_dir = here / 'analysis' / 'momentum_scan'
+delta_max = 0.01
+num_points = 21                     # Odd, so zero is included; spacing 0.001.
+show_plots = True                   # Set False for batch runs.
+max_continuation_step = 5e-4
+min_continuation_step = 1e-6
+max_tune_step = 0.25                # Reject ambiguous/discontinuous mode branches.
+co_search_at = 'ipd'                # Zero-guess search at ipa fails on this seed.
+ips = ['ipa', 'ipd', 'ipg', 'ipj']
+steps_r_matrix = dict(dx=1e-8, dpx=1e-9, dy=1e-8, dpy=1e-9,
                       dzeta=1e-7, ddelta=1e-8)
 
 
@@ -49,7 +49,7 @@ def scan_momentum(line, tw0, deltas, indices, settings, label):
         seed, current = tw0, 0.
         for position, ii in enumerate(branch):
             target = deltas[ii]
-            step = min(MAX_CONTINUATION_STEP, abs(target - current))
+            step = min(max_continuation_step, abs(target - current))
             try:
                 while abs(target - current) > 1e-14:
                     trial = current + np.sign(target - current) * step
@@ -60,15 +60,15 @@ def scan_momentum(line, tw0, deltas, indices, settings, label):
                             raise ValueError('Nonfinite tunes')
                         tune_step = np.array([candidate.qx - seed.qx,
                                               candidate.qy - seed.qy])
-                        if np.max(np.abs(tune_step)) > MAX_TUNE_STEP:
+                        if np.max(np.abs(tune_step)) > max_tune_step:
                             raise ValueError(f'Discontinuous tune branch: ΔQ={tune_step}')
                     except failures:
                         step /= 2
-                        if step < MIN_CONTINUATION_STEP:
+                        if step < min_continuation_step:
                             raise
                         continue
                     seed, current = candidate, trial
-                    step = min(MAX_CONTINUATION_STEP, 2 * step, abs(target - current))
+                    step = min(max_continuation_step, 2 * step, abs(target - current))
                 tunes[ii] = seed.qx, seed.qy
                 for key in data:
                     data[key][ii] = seed[key][indices]
@@ -91,37 +91,37 @@ def scan_momentum(line, tw0, deltas, indices, settings, label):
 
 
 def main():
-    if (not np.isfinite(DELTA_MAX) or DELTA_MAX <= 0
-            or NUM_POINTS < 3 or NUM_POINTS % 2 != 1):
-        raise ValueError('Require DELTA_MAX > 0 and an odd NUM_POINTS >= 3')
+    if (not np.isfinite(delta_max) or delta_max <= 0
+            or num_points < 3 or num_points % 2 != 1):
+        raise ValueError('Require delta_max > 0 and an odd num_points >= 3')
     started = perf_counter()
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    print('Loading', INPUT, flush=True)
-    line = xt.load(INPUT, with_progress=False)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    print('Loading', input_file, flush=True)
+    line = xt.load(input_file, with_progress=False)
     line.configure_radiation(model=None)
     # Remove any serialized zero guess; do not inherit correction-only defaults.
     line.twiss_default.clear()
     if any(getattr(el, 'delta_taper', 0.) != 0.
            for el in line.element_dict.values()):
         raise ValueError('Use the untapered standard machine')
-    settings = dict(method='4d', chrom=False, steps_R_matrix=STEPS_R_MATRIX)
-    tw0 = line.twiss(delta0=0., co_search_at=CO_SEARCH_AT, **settings)
+    settings = dict(method='4d', chrom=False, steps_R_matrix=steps_r_matrix)
+    tw0 = line.twiss(delta0=0., co_search_at=co_search_at, **settings)
     print(f'Independent closed orbit: Qx={tw0.qx:.9f}, Qy={tw0.qy:.9f}', flush=True)
 
     # Recover the ideal lattice on the identical element layout. Disable every
     # local correction and restore the nominal family settings from lattice preparation.
     ideal_values = ideal_knob_settings(line)
     bpm_names = [name for name in line.element_names if name.startswith('bpm_')]
-    names = list(dict.fromkeys(bpm_names + IPS))
+    names = list(dict.fromkeys(bpm_names + ips))
     indices = tw0.rows.indices[names]
     s = tw0.s[indices]
-    deltas = np.linspace(-DELTA_MAX, DELTA_MAX, NUM_POINTS)
-    zero = NUM_POINTS // 2
+    deltas = np.linspace(-delta_max, delta_max, num_points)
+    zero = num_points // 2
     deltas[zero] = 0.
     before = {name: float(line[name]) for name in ideal_values}
     try:
         line.vars.update(ideal_values)
-        reference = line.twiss(delta0=0., co_search_at=CO_SEARCH_AT, **settings)
+        reference = line.twiss(delta0=0., co_search_at=co_search_at, **settings)
         clean_data, clean_tunes, clean_errors, clean_reached_delta = scan_momentum(
             line, reference, deltas, indices, settings, 'Clean')
     finally:
@@ -133,7 +133,7 @@ def main():
     beta_reference = np.array([reference.betx[indices], reference.bety[indices]])
     beating = np.stack([data['betx'], data['bety']], axis=1) / beta_reference - 1
     clean_beating = np.stack([clean_data['betx'], clean_data['bety']], axis=1) / beta_reference - 1
-    np.savez_compressed(OUTPUT_DIR / 'momentum_scan.npz',
+    np.savez_compressed(output_dir / 'momentum_scan.npz',
                         delta=deltas, name=np.array(names), s=s, tunes=tunes,
                         beta_reference=beta_reference, beta_beating=beating,
                         errors=np.array(errors), reached_delta=reached_delta, **data,
@@ -141,22 +141,22 @@ def main():
                         clean_errors=np.array(clean_errors),
                         clean_reached_delta=clean_reached_delta,
                         **{'clean_' + key: value for key, value in clean_data.items()})
-    summary = dict(input=str(INPUT.resolve()), radiation=False, tapering=False,
-                   method='4d', co_search_at=CO_SEARCH_AT,
+    summary = dict(input=str(input_file.resolve()), radiation=False, tapering=False,
+                   method='4d', co_search_at=co_search_at,
                    observation_points='BPM entrances plus ipa/ipd/ipg/ipj',
                    orbit_coordinates='lattice frame [m], no BPM alignment subtraction',
                    beta_reference='ideal at delta=0; nominal nonlinear strengths',
                    ideal_tunes=[float(reference.qx), float(reference.qy)],
-                   max_continuation_step=MAX_CONTINUATION_STEP,
-                   min_continuation_step=MIN_CONTINUATION_STEP,
-                   max_tune_step=MAX_TUNE_STEP,
+                   max_continuation_step=max_continuation_step,
+                   min_continuation_step=min_continuation_step,
+                   max_tune_step=max_tune_step,
                    failed_points=[dict(delta=float(d), last_reached_delta=float(r), error=e)
                                   for d, r, e in zip(deltas, reached_delta, errors) if e],
                    clean_failed_points=[dict(delta=float(d), last_reached_delta=float(r), error=e)
                                         for d, r, e in zip(deltas, clean_reached_delta, clean_errors) if e],
                    clean_comparison='clean and corrected evaluated at the same delta grid',
                    elapsed_seconds=perf_counter() - started)
-    (OUTPUT_DIR / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+    (output_dir / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
 
     fig, axes = plt.subplots(1, 2, figsize=(11, 4), sharex=True, layout='constrained')
     for jj, plane in enumerate('xy'):
@@ -169,13 +169,13 @@ def main():
                     ax.axvline(100 * delta, color=color, alpha=0.15)
         ax.set_ylabel(f'Q{plane}')
         ax.set_xlabel('δ [%]')
-        ax.set_xlim(-100 * DELTA_MAX, 100 * DELTA_MAX)
+        ax.set_xlim(-100 * delta_max, 100 * delta_max)
         ax.grid(alpha=0.25)
         ax.legend()
     fig.suptitle('Tunes versus δ; radiation/tapering off\n'
                  'Blue/orange vertical lines: corrected/clean failed or unreached')
-    fig.savefig(OUTPUT_DIR / 'tunes_vs_delta.png', dpi=180)
-    if not SHOW_PLOTS:
+    fig.savefig(output_dir / 'tunes_vs_delta.png', dpi=180)
+    if not show_plots:
         plt.close(fig)
 
     # Overlay absolute beta and show signed beating on separate panels. Use
@@ -196,14 +196,14 @@ def main():
     for ax in axes.flat:
         ax.grid(alpha=0.25)
     fig.suptitle('On-momentum beta at BPM entrances + four IPs; radiation/tapering off')
-    fig.savefig(OUTPUT_DIR / 'beta_along_ring.png', dpi=180)
-    if not SHOW_PLOTS:
+    fig.savefig(output_dir / 'beta_along_ring.png', dpi=180)
+    if not show_plots:
         plt.close(fig)
 
-    print(f'Saved {OUTPUT_DIR}; failed/unreached points: '
+    print(f'Saved {output_dir}; failed/unreached points: '
           f'corrected={sum(bool(e) for e in errors)}, clean={sum(bool(e) for e in clean_errors)}; '
           f'{perf_counter() - started:.1f} s', flush=True)
-    if SHOW_PLOTS:
+    if show_plots:
         plt.show()
 
     return line

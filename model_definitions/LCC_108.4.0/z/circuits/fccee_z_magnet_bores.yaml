@@ -1,15 +1,15 @@
 # LCC_108.4.0. Bore 2 is the outer reference aperture of the clockwise field tables.
 # Both beams use clockwise geographic region labels here. Marker pairs follow each beam in tracking order.
 # The longer of the two paths between corresponding arc markers is outer. Its adjoining suppressors use the same bore.
-STATUS: 'Bores from the two native 108.4 beam paths.'
+status: 'Bores from the two native 108.4 beam paths.'
 
-BEAM_DIRECTIONS:
+beam_directions:
   z_p: clockwise
   z_e: counterclockwise
 
-ARCS: [ARC12, ARC23, ARC34, ARC45, ARC56, ARC67, ARC78, ARC81]
+arcs: [ARC12, ARC23, ARC34, ARC45, ARC56, ARC67, ARC78, ARC81]
 
-BEAM_APERTURES:
+beam_apertures:
   z_p:
     DS1R: 2
     ARC12: 2
@@ -61,7 +61,7 @@ BEAM_APERTURES:
     ARC81: 2
     DS1L: 2
 
-REGION_BOUNDARIES:
+region_boundaries:
   z_p:
     DS1R: [end_straight_start_ds_ipa.p, end_ds_start_arc_ipa.p]
     ARC12: [end_ds_start_arc_ipa.p, end_arc_start_ds_ipb.p]

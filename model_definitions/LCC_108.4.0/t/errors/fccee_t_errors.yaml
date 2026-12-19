@@ -3,28 +3,28 @@
 # Other sources include the inherited Z error recipe and the 6 November tuning table (slides 2–3, 22–23).
 # https://indico.cern.ch/event/1748094/contributions/7347488/attachments/3376666/6062233/LCC_tuning06112026.pdf
 
-TRUNCATION: 2.5  # Gaussian cut in input sigmas.
+truncation: 2.5  # Gaussian cut in input sigmas.
 
 # Magnetic field errors
 # ---------------------
 # Set line['on_error_field'] = 1. to activate static multipoles and trim-coil fields.
 # Each field-error group or harmonic can override the defaults below.
-FIELD_ERROR_DEFAULTS:
+field_error_defaults:
   reference_radius: 0.01  # Radius in metres where the bN and aN field coefficients are quoted.
   error_category: relative  # relative scales the error to a reference. absolute specifies an added strength.
   reference: live  # live follows the clean main strength during tuning. initial uses its value at installation.
   reference_frame: line  # line means the supplied coefficients already use the tracked beam's axes.
   # aperture_2_clockwise converts outer-bore data (x outward, y up, s clockwise) for both fixed errors and random draws.
-  B_ref: null  # Relative bN/aN use the main field by default. Absolute bN/aN need their external reference field here.
+  b_ref: null  # Relative bN/aN use the main field by default. Absolute bN/aN need their external reference field here.
   integrated: null  # For absolute or external inputs, null follows the magnet's length convention.
-  # true means length is included (B_ref in T·m). false applies the magnet length (B_ref in T).
+  # true means length is included (b_ref in T·m). false applies the magnet length (b_ref in T).
 
 # Static multipoles
 # bN is normal and aN is skew (1 = dipole, 2 = quadrupole, 3 = sextupole). main selects the magnet's design harmonic.
 # For bN/aN, 10 in '1e-4' units and 0.001 in fraction units both mean 0.1% of the reference field at the given radius.
 # For Xsuite strengths (kN or kNs), use native units. For example, absolute k2 is in m⁻³ before length integration.
 # Groups that select the same magnet add their contributions. Each physical magnet gets its own random draw per contribution.
-FIELD_ERRORS:
+field_errors:
   # Quadrupole manufacturing table, tt rows. b1/a1 give the dipole fields at the nominal centre.
   # systematic is the mean (default 0). random_sigma is the one-sigma spread between magnets.
   - name: arc_quadrupole_qf
@@ -99,7 +99,7 @@ FIELD_ERRORS:
       b4: {systematic: -0.5, random_sigma: 0.5}
       a4: {systematic: 0.1, random_sigma: 0.1}
 
-  # The arc-octupole field and placement tolerances come from fccee_xsuite_tuning/error_recipe.py, SIGMAS['arc_other'].
+  # The arc-octupole field and placement tolerances come from fccee_xsuite_tuning/error_recipe.py, sigmas_by_category['arc_other'].
   # Both are retained for cross-checking. The November table has no dedicated arc-octupole row.
   - name: arc_octupole
     magnet_categories:
@@ -142,17 +142,17 @@ FIELD_ERRORS:
 
 # Skew trim-coil fields
 # Sukara, Skew Quad Perturbations (29 June 2026), Fig. 2, tt row. The November tuning slides give the a4 formula (slide 22).
-SKEW_TRIM_COIL_INDUCED_ERRORS:
+skew_trim_coil_induced_errors:
   magnet_categories:
     - arc_sextupole
   skew_gradient_per_ampere: 0.0430  # Skew gradient [T/m] per ampere, assumed common to SF and SD.
-  response_current_limit_A: 12.0  # Maximum absolute current used by the fits [A].
+  response_current_limit_a: 12.0  # Maximum absolute current used by the fits [A].
   reference_radius: 0.01  # Harmonics are in units of 1e-4 of the sextupole field at 10 mm.
 
   # b1: coefficients multiply powers of u = clipped current / current limit, at the stated reference gradient.
   # a4 = slope × clipped current / G + offset, using the actual sextupole G = |B''|/2 [T/m²].
   families:
-    SF:
+    sf:
       family_pattern: '^SF.*$'
       harmonics:
         b1:  # Blue curve at G = 417.9 T/m².
@@ -161,7 +161,7 @@ SKEW_TRIM_COIL_INDUCED_ERRORS:
         a4:
           coefficients: {slope: -3460.0, offset: -0.0225}
           limits: [-98, 95]
-    SD:
+    sd:
       family_pattern: '^SD.*$'
       harmonics:
         b1:  # Orange curve at G = 370.8 T/m².
@@ -173,7 +173,7 @@ SKEW_TRIM_COIL_INDUCED_ERRORS:
 
 # Mechanical alignment
 # on_error_alignment controls placement. Shifts are in metres and rolls in radians.
-MAGNET_MISALIGNMENT_ERRORS:
+magnet_misalignment_errors:
   - name: arc_dipole
     magnet_categories:
       - arc_dipole
@@ -303,7 +303,7 @@ MAGNET_MISALIGNMENT_ERRORS:
 
 # on_error_bpm enables the residual BPM offsets after beam-based alignment.
 # In the arc and DS, offsets [m] and roll [rad] are relative to the quadrupole.
-BPM_READOUT_ERRORS:
+bpm_readout_errors:
   - name: arc_and_ds_bpms
     magnet_categories:
       - arc_quadrupole

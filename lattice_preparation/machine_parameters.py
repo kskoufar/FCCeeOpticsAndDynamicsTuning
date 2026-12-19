@@ -1,11 +1,15 @@
 """Prepare tagged FCC-ee operating points and calculate machine and beam parameters."""
 
 import ast
+import json
 import operator
+import re
 from math import isclose
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
+from urllib.parse import quote, urlencode
+from urllib.request import urlopen
 
 import mpmath as mp
 import numpy as np
@@ -14,17 +18,71 @@ import yaml
 from scipy import constants as cst
 from scipy.optimize import minimize, root
 
-import lattice_io
-from circuits_and_families import build_sections
+from shared.paths import acc_model_api, machine_parameters_input_path, read_yaml
+from .circuits_and_families import build_sections
+
+
+def find_parameter_script(tag):
+    """Find generate_parameter_table.py in generate_models at this tag, with or without a step number."""
+    script_name = re.compile(r'(?:[0-9]+[a-z]?_)?generate_parameter_table\.py')
+    matches = []
+    page = 1
+    while True:
+        query = urlencode({'path': 'generate_models', 'ref': tag, 'per_page': 100, 'page': page})
+        url = f'{acc_model_api}/tree?{query}'
+        with urlopen(url, timeout=30) as response:
+            entries = json.load(response)
+        for entry in entries:
+            if entry['type'] == 'blob' and script_name.fullmatch(entry['name']):
+                matches.append(entry['path'])
+        if len(entries) < 100:
+            break
+        page += 1
+    if len(matches) != 1:
+        raise ValueError(f'{tag}: expected one generate_parameter_table.py in generate_models, found {matches}')
+    return matches[0]
+
+
+def _tagged_source_lines(tag, filename):
+    """Yield lines in small batches using GitLab's line-range endpoint."""
+    url = f'{acc_model_api}/files/{quote(filename, safe="")}/blame'
+    start = 1
+    batch_size = 24
+    while True:
+        query = urlencode({'ref': tag, 'range[start]': start, 'range[end]': start + batch_size - 1})
+        with urlopen(f'{url}?{query}', timeout=30) as response:
+            groups = json.load(response)
+        lines = [line for group in groups for line in group['lines']]
+        yield from lines
+        if len(lines) < batch_size:
+            return
+        start += batch_size
+
+
+def get_mode_definitions(tag):
+    """Read the tagged mode_dict declarations and stop when the calculation resumes."""
+    source = find_parameter_script(tag)
+    block = []
+    for line in _tagged_source_lines(tag, source):
+        if line.startswith('mode_dict'):
+            block.append(line)
+        elif block:
+            # A dictionary can span several lines, with comments between operating points.
+            if line.strip() and not line.startswith((' ', '\t', '#', '}', ']', ')')):
+                break
+            block.append(line)
+    if not block:
+        raise ValueError(f'{tag}: no mode_dict operating points in the parameter-table source')
+    return '\n'.join(block)
 
 
 def prepare_beam_inputs(tag, mode):
     """Read the local operating point or create it from the tag with the project's length factor."""
-    path = lattice_io.machine_parameters_input_path(tag, mode)
+    path = machine_parameters_input_path(tag, mode)
     if path.is_file():
-        return lattice_io.read_yaml(path)
+        return read_yaml(path)
 
-    definitions = lattice_io.get_mode_definitions(tag)
+    definitions = get_mode_definitions(tag)
     point = _read_operating_point(definitions, mode, tag)
     header = f'# Generated from ACC-models at {tag}. Energy in GeV, RF frequency in Hz.\n'
     if tag == 'LCC_108.4.0' and mode in ('z', 't'):
@@ -58,9 +116,9 @@ def get_machine_parameters(line, twiss, model, mode, beam_beam, *, collision_ips
     if collision_ips is None:
         collision_ips = beam_beam.get('ips')
     if collision_ips is None:
-        collision_ips = build_sections(line)['COLLISION_POINTS']
+        collision_ips = build_sections(line)['collision_points']
     point = inputs['mode_dict'][mode]
-    gen = _ReferenceGenerator()
+    gen = _reference_generator()
     rf = _machine_rf(line, twiss.s[-1])
     _configure_generator(gen, line, twiss, point, rf, beam_beam, collision_ips)
 
@@ -78,8 +136,8 @@ def get_machine_parameters(line, twiss, model, mode, beam_beam, *, collision_ips
         normalized_emittance_x=float(gen.emittance_x() * gamma * beta),
         normalized_emittance_y=float(gen.emittance_y() * gamma * beta),
         bunch_population=float(gen.bunch_intensity), bunches_per_beam=float(gen.n_bunch),
-        energy_spread_BS=float(gen.sigma_delta()), bunch_length_BS=float(gen.sigma_z()),
-        energy_spread_SR=float(gen.sigma_delta_SR()), bunch_length_SR=float(gen.sigma_z_SR()),
+        energy_spread_bs=float(gen.sigma_delta()), bunch_length_bs=float(gen.sigma_z()),
+        energy_spread_sr=float(gen.sigma_delta_sr()), bunch_length_sr=float(gen.sigma_z_sr()),
         rf_cavities=rf['cavities'], rf_by_frequency=rf['by_frequency'], rf_voltage=float(gen.voltage),
         rf_frequency=float(gen.rf_frequency), rf_harmonic=gen.harmonic_number(),
         qs=float(twiss.qs), qs_generator=float(gen.q_s()),
@@ -88,14 +146,14 @@ def get_machine_parameters(line, twiss, model, mode, beam_beam, *, collision_ips
         beamstrahlung_model=gen.beamstrahlung_model,
         beamstrahlung_factor=float(gen.bunch_length_factor),  # Length multiplier in saved parameter files.
         momentum_acceptance=float(gen.momentum_acceptance()),
-        sr_power_per_beam=float(gen.tot_SR_power()), luminosity=float(gen.luminosity()),
+        sr_power_per_beam=float(gen.tot_sr_power()), luminosity=float(gen.luminosity()),
         generator_damping_time=float(gen.tau_z()),  # turns; the beam-beam ramp uses the lattice value below.
         longitudinal_damping_time=float(1 / twiss.damping_constants_turns[2]),
         i4i2=float(twiss.rad_int_i4 / twiss.rad_int_i2),
         qx=float(twiss.qx), qy=float(twiss.qy), dqx=float(twiss.dqx), dqy=float(twiss.dqy),
     )
     # The generic values describe the chosen operating condition. Keep both predictions.
-    state = 'BS' if beam_beam.get('collisions', True) else 'SR'
+    state = 'bs' if beam_beam.get('collisions', True) else 'sr'
     reference['energy_spread'] = reference[f'energy_spread_{state}']
     reference['bunch_length'] = reference[f'bunch_length_{state}']
     return reference
@@ -266,7 +324,7 @@ def _configure_generator(gen, line, twiss, point, rf, beam_beam, collision_ips):
     gen.n_bunch = point['number of bunches']
     power_per_particle = gen.f_rev() * gen.energy_loss_per_turn * 1.6022e-10  # W, energy loss in GeV
     gen.bunch_intensity = 45e6 / (power_per_particle * gen.n_bunch)
-    gen.adjust_bunch_intensity_to_max_SR_power(max_SR_power=45e6)
+    gen.adjust_bunch_intensity_to_max_sr_power(max_sr_power=45e6)
     gen.xy_emittance_ratio = 1 / point['coupling']
     gen.adjust_vertical_emittance_to_xi_y_max(xi_y_max=point['xi_y_max'])
 
@@ -316,7 +374,7 @@ def _read_operating_point(definitions, mode, tag):
 
 
 # CERN fcc-ee-beam-beam generator. The source revision is recorded in PROJECT_HISTORY.md.
-class MachineAndBeamParametersGenerator:
+class machine_and_beam_parameters_generator:
 
     def __init__(self):
         self.bunch_intensity   = None 
@@ -341,7 +399,7 @@ class MachineAndBeamParametersGenerator:
         self.arc_cell_length       = 104  #FODO cell length
         self.i4i2                  = 0.0  # raditaion integral 4 over 2 (determines partition numbers)
         self.arc_prop              = 0.8  # proportion of arc FODO cells wrt to total length
-        self.C_q                   = 55/(32*np.sqrt(3))*cst.hbar/(cst.m_e*cst.c)
+        self.c_q                   = 55/(32*np.sqrt(3))*cst.hbar/(cst.m_e*cst.c)
         self.beamstrahlung_factor  = 1.0
         self.bunch_length_factor   = 1.0
         self.chromaticity          = 0.0
@@ -377,7 +435,7 @@ class MachineAndBeamParametersGenerator:
         return np.sqrt(self.voltage*2.0*np.pi*self.rf_frequency*self.circumference*np.abs(self.eta())/(self.energy*1E9*cst.c)*cosphis)/(2.0*np.pi)
     
     def natural_spin_tune_spread(self):
-        return self.gamma()*cst.value('electron mag. mom. anomaly')*self.sigma_delta_SR()
+        return self.gamma()*cst.value('electron mag. mom. anomaly')*self.sigma_delta_sr()
             
     def eta(self):
         return self.momentum_compaction - 1/self.gamma()**2
@@ -388,8 +446,8 @@ class MachineAndBeamParametersGenerator:
     def sigma_y(self):
         return np.sqrt(self.emittance_y()*self.beta_y())
 
-    def sigma_delta_SR(self):
-        return np.sqrt(self.C_q*self.gamma()**2/self.bending_radius/(2+self.i4i2))
+    def sigma_delta_sr(self):
+        return np.sqrt(self.c_q*self.gamma()**2/self.bending_radius/(2+self.i4i2))
 
     def piwinski(self):
         return self.sigma_z()*np.tan(self.crossing_angle/2)/self.sigma_x()
@@ -407,7 +465,7 @@ class MachineAndBeamParametersGenerator:
             bending_angle_per_cell = self.arc_cell_length/self.bending_radius
             arc_momentum_compaction = self.momentum_compaction/self.arc_prop
             f = np.sqrt(arc_momentum_compaction*(2/bending_angle_per_cell)**2+1/12)*self.arc_cell_length/4
-            return self.C_q*self.gamma()**2*(4*f/self.arc_cell_length)**3*(bending_angle_per_cell/2)**3/(1-self.i4i2)
+            return self.c_q*self.gamma()**2*(4*f/self.arc_cell_length)**3*(bending_angle_per_cell/2)**3/(1-self.i4i2)
     
     def emittance_y(self):
         return self.emittance_x()/self.xy_emittance_ratio
@@ -438,8 +496,8 @@ class MachineAndBeamParametersGenerator:
         sig_d =self.sigma_z()/self.beta_s()
         return sig_d
         
-    def sigma_z_SR(self):
-        return self.sigma_delta_SR()*self.beta_s()
+    def sigma_z_sr(self):
+        return self.sigma_delta_sr()*self.beta_s()
     
     def headtail_phase(self):
         return 2*np.pi*self.chromaticity*self.sigma_z()/(np.abs(self.eta())*self.circumference)
@@ -448,61 +506,61 @@ class MachineAndBeamParametersGenerator:
     ### Khoi's integral formula
     ### https://gitlab.cern.ch/xbuffat/khoi/-/blob/master/bs_1D_flipflop_hgcw_correction.py?ref_type=heads
 
-    def B(self, x):
-        B = self.crossing_angle/x**2
-        return(B)
+    def b(self, x):
+        b = self.crossing_angle/x**2
+        return(b)
 
-    def D(self, n,a,b):
-        D = n/(2*a**2) + 1/(2*b**2)
-        return (D)
+    def d(self, n,a,b):
+        d = n/(2*a**2) + 1/(2*b**2)
+        return (d)
         
-    def G(self, n,a,b,c):
-        G = self.crossing_angle**2/(2*a**2)+(2*n)/(n*b**2+c**2)
-        return (G)
+    def g(self, n,a,b,c):
+        g = self.crossing_angle**2/(2*a**2)+(2*n)/(n*b**2+c**2)
+        return (g)
 
-    def L(self, n,a,b,c,d):
-        L = a/np.sqrt(self.crossing_angle**2*(n*b**2+c**2)+4*n*d**2)
-        return (L)
+    def l(self, n,a,b,c,d):
+        l = a/np.sqrt(self.crossing_angle**2*(n*b**2+c**2)+4*n*d**2)
+        return (l)
 
-    def M(self, n,a,b,c,d):
-        M = n/2+2*n*self.L(n,a,b,c,d)**2
-        return (M)
+    def m(self, n,a,b,c,d):
+        m = n/2+2*n*self.l(n,a,b,c,d)**2
+        return (m)
 
     def y_ratio(self, a,b):
         y_ratio = a/b
         return(y_ratio)
 
-    def P(self, n,a,b,c,d,e,f):
-        P = 1 - self.y_ratio(e,f)**2/(2*self.M(n,a,b,c,d))
-        return (P)
+    def p(self, n,a,b,c,d,e,f):
+        p = 1 - self.y_ratio(e,f)**2/(2*self.m(n,a,b,c,d))
+        return (p)
 
-    def Q(self, n,a,b,c):
-        Q = (2*np.pi)**(-1/2)*a**(1-n)*((2*cst.value('classical electron radius')*b)/(self.gamma()*c)*np.sqrt(2/np.pi))**n
-        return (Q)
+    def q(self, n,a,b,c):
+        q = (2*np.pi)**(-1/2)*a**(1-n)*((2*cst.value('classical electron radius')*b)/(self.gamma()*c)*np.sqrt(2/np.pi))**n
+        return (q)
 
-    def R(self, n,a,b,c,d,e,f,g):
-        R = np.pi*sp.gamma(n/2+1)*self.L(n,a,b,c,d)*self.y_ratio(e,f)*self.Q(n,c,g,a)
-        return (R)
+    def r(self, n,a,b,c,d,e,f,g):
+        r = np.pi*sp.gamma(n/2+1)*self.l(n,a,b,c,d)*self.y_ratio(e,f)*self.q(n,c,g,a)
+        return (r)
     
-    def I_0(self, n,a,b,c,d,e,f,g):
-        I_0 = self.R(n,a,b,c,d,e,f,g)*self.M(n,a,b,c,d)**(-(n/2+1))*sp.hyp2f1(n/2+1,1/2,1,self.P(n,a,b,c,d,e,f))
-        return (I_0)
+    def i_0(self, n,a,b,c,d,e,f,g):
+        i_0 = self.r(n,a,b,c,d,e,f,g)*self.m(n,a,b,c,d)**(-(n/2+1))*sp.hyp2f1(n/2+1,1/2,1,self.p(n,a,b,c,d,e,f))
+        return (i_0)
     
-    def I_hg(self,n,a,b,c,d,e,f,g):
-        I_hg = self.I_0(n,a,b,c,d,e,f,g)-(self.R(n,a,b,c,d,e,f,g))/(2*self.G(n,a,b,c)*self.beta_y()**2*self.M(n,a,b,c,d)**(n/2+1))*(mp.appellf1(1/2,-1,n/2+1,1,self.y_ratio(e,f)**2-n,self.P(n,a,b,c,d,e,f))+(self.B(d)**2*a**2)/(4*self.G(n,d,b,c)*self.M(n,a,b,c,d))*(n/2+1)*mp.appellf1(1/2,-1,n/2+2,2,self.y_ratio(e,f)**2-n,self.P(n,a,b,c,d,e,f)))
-        return I_hg
+    def i_hg(self,n,a,b,c,d,e,f,g):
+        i_hg = self.i_0(n,a,b,c,d,e,f,g)-(self.r(n,a,b,c,d,e,f,g))/(2*self.g(n,a,b,c)*self.beta_y()**2*self.m(n,a,b,c,d)**(n/2+1))*(mp.appellf1(1/2,-1,n/2+1,1,self.y_ratio(e,f)**2-n,self.p(n,a,b,c,d,e,f))+(self.b(d)**2*a**2)/(4*self.g(n,d,b,c)*self.m(n,a,b,c,d))*(n/2+1)*mp.appellf1(1/2,-1,n/2+2,2,self.y_ratio(e,f)**2-n,self.p(n,a,b,c,d,e,f)))
+        return i_hg
 
     def eqm_bunch_lengths_weak_hg_no_cw(self, p):
-        A_2 = 55/(24*np.sqrt(3))*self.beta_s()**2*(self.n_ip*self.tau_z())/4*cst.value('classical electron radius')**2*self.gamma()**5*137
-        s_zw_SR = self.sigma_delta_SR()*self.beta_s()
+        a_2 = 55/(24*np.sqrt(3))*self.beta_s()**2*(self.n_ip*self.tau_z())/4*cst.value('classical electron radius')**2*self.gamma()**5*137
+        s_zw_sr = self.sigma_delta_sr()*self.beta_s()
         intensity = self.bunch_intensity*self.beamstrahlung_factor
-        out1 = 2/self.tau_z()*(s_zw_SR**2+A_2*self.I_hg(3,self.sigma_x(),p[0],p[0],self.sigma_x(),self.sigma_y(),self.sigma_y(),intensity))-(2/self.tau_z()+self.n_ip*4/3*cst.value('classical electron radius')*self.gamma()**3*self.I_hg(2,self.sigma_x(),p[0],p[0],self.sigma_x(),self.sigma_y(),self.sigma_y(),intensity))*p[0]**2
+        out1 = 2/self.tau_z()*(s_zw_sr**2+a_2*self.i_hg(3,self.sigma_x(),p[0],p[0],self.sigma_x(),self.sigma_y(),self.sigma_y(),intensity))-(2/self.tau_z()+self.n_ip*4/3*cst.value('classical electron radius')*self.gamma()**3*self.i_hg(2,self.sigma_x(),p[0],p[0],self.sigma_x(),self.sigma_y(),self.sigma_y(),intensity))*p[0]**2
         return out1
     def eqm_bunch_lengths_no_hg_no_cw(self,p):
-        A_2 = 55/(24*np.sqrt(3))*self.beta_s()**2*(self.n_ip*self.tau_z())/4*cst.value('classical electron radius')**2*self.gamma()**5*137
-        s_zw_SR = self.sigma_delta_SR()*self.beta_s()
+        a_2 = 55/(24*np.sqrt(3))*self.beta_s()**2*(self.n_ip*self.tau_z())/4*cst.value('classical electron radius')**2*self.gamma()**5*137
+        s_zw_sr = self.sigma_delta_sr()*self.beta_s()
         intensity = self.bunch_intensity*self.beamstrahlung_factor
-        out1 = 2/self.tau_z()*(s_zw_SR**2+A_2*self.I_0(3,self.sigma_x(),p[0],p[0],self.sigma_x(),self.sigma_y(),self.sigma_y(),intensity))-(2/self.tau_z()+self.n_ip*4/3*cst.value('classical electron radius')*self.gamma()**3*self.I_0(2,self.sigma_x(),p[0],p[0],self.sigma_x(),self.sigma_y(),self.sigma_y(),intensity))*p[0]**2
+        out1 = 2/self.tau_z()*(s_zw_sr**2+a_2*self.i_0(3,self.sigma_x(),p[0],p[0],self.sigma_x(),self.sigma_y(),self.sigma_y(),intensity))-(2/self.tau_z()+self.n_ip*4/3*cst.value('classical electron radius')*self.gamma()**3*self.i_0(2,self.sigma_x(),p[0],p[0],self.sigma_x(),self.sigma_y(),self.sigma_y(),intensity))*p[0]**2
         return out1
     #################################################################################
 
@@ -512,34 +570,34 @@ class MachineAndBeamParametersGenerator:
     def beamstrahlung_lifetime(self): # https://journals.aps.org/prab/pdf/10.1103/PhysRevSTAB.17.041004
         momentum_acceptance = np.min([self.momentum_acceptance(),self.lattice_momentum_acceptance])
         re = cst.value('classical electron radius')
-        A1 = 1/self.f_rev()*4*np.sqrt(np.pi)/3*np.sqrt(momentum_acceptance/cst.alpha/re)
-        A2 = np.exp(np.sqrt(2)/3*momentum_acceptance*cst.alpha/re/self.gamma()*self.sigma_x()*self.sigma_z()/re/self.bunch_intensity)
-        A3 = np.sqrt(2)/np.sqrt(np.pi)/self.sigma_z()/self.gamma()**2*(self.gamma()*self.sigma_x()*self.sigma_z()/np.sqrt(2)/re/self.bunch_intensity)**(3/2)
+        a1 = 1/self.f_rev()*4*np.sqrt(np.pi)/3*np.sqrt(momentum_acceptance/cst.alpha/re)
+        a2 = np.exp(np.sqrt(2)/3*momentum_acceptance*cst.alpha/re/self.gamma()*self.sigma_x()*self.sigma_z()/re/self.bunch_intensity)
+        a3 = np.sqrt(2)/np.sqrt(np.pi)/self.sigma_z()/self.gamma()**2*(self.gamma()*self.sigma_x()*self.sigma_z()/np.sqrt(2)/re/self.bunch_intensity)**(3/2)
 
-        return A1*A2*A3/self.n_ip
+        return a1*a2*a3/self.n_ip
 
     def sigma_z(self):
         if self._sigma_z == None:
-            eq_sol_1=root(self._beamstrahlung_models[self.beamstrahlung_model], [self.sigma_z_SR()])
+            eq_sol_1=root(self._beamstrahlung_models[self.beamstrahlung_model], [self.sigma_z_sr()])
             sigma_z = eq_sol_1.x[0]
-            if eq_sol_1.success == True and sigma_z > self.sigma_z_SR():
+            if eq_sol_1.success == True and sigma_z > self.sigma_z_sr():
                 super().__setattr__('_sigma_z',sigma_z)
             else:
                 #print("No result with given starting guesses")
-                super().__setattr__('_sigma_z',self.sigma_z_SR())
+                super().__setattr__('_sigma_z',self.sigma_z_sr())
         return self._sigma_z*self.bunch_length_factor
 
     def xz_parameter(self):
         return self.n_ip*self.xi_x()/self.q_s()
 
-    def tot_SR_power(self):
+    def tot_sr_power(self):
         return self.n_bunch*self.bunch_intensity*self.energy_loss_per_turn*1E9*self.f_rev()*cst.e
 
-    def _beamstrahlung_U0(self,Y):
-        return 1.0 / np.sqrt(1.0 + Y ** (2.0 / 3.0))
+    def _beamstrahlung_u0(self,y):
+        return 1.0 / np.sqrt(1.0 + y ** (2.0 / 3.0))
 
-    def _beamstralung_U1(self,Y):
-        return 1.0 / (1.0 + (1.5 * Y) ** (2.0 / 3.0)) ** 2
+    def _beamstralung_u1(self,y):
+        return 1.0 / (1.0 + (1.5 * y) ** (2.0 / 3.0)) ** 2
 
     def beamstrahlung_parameter(self):
         geom = np.sqrt(1.0 + self.piwinski() ** 2)
@@ -559,9 +617,9 @@ class MachineAndBeamParametersGenerator:
         sigma_x_eff = self.sigma_x() * geom
         denom_size = sigma_x_eff + self.sigma_y()  # m
 
-        Upsilon_avg = self.average_beamstrahlung_parameter()
+        upsilon_avg = self.average_beamstrahlung_parameter()
 
-        return 1.06 * cst.alpha * cst.value('classical electron radius') * self.bunch_intensity * (2.0 / denom_size) * self._beamstrahlung_U0(Upsilon_avg)
+        return 1.06 * cst.alpha * cst.value('classical electron radius') * self.bunch_intensity * (2.0 / denom_size) * self._beamstrahlung_u0(upsilon_avg)
 
     def relative_beamstrahlung_energy_loss_per_emitted_photon(self):
         geom = np.sqrt(1.0 + self.piwinski() ** 2)
@@ -569,7 +627,7 @@ class MachineAndBeamParametersGenerator:
         sigma_x_eff = self.sigma_x() * geom
         denom_size = sigma_x_eff + self.sigma_y()  # m
         
-        Upsilon_avg = self.average_beamstrahlung_parameter()
+        upsilon_avg = self.average_beamstrahlung_parameter()
         
         return(
                 0.216
@@ -578,7 +636,7 @@ class MachineAndBeamParametersGenerator:
                 * self.gamma()
                 / sigma_z_eff
                 * (2.0 / denom_size) ** 2
-                * self._beamstralung_U1(Upsilon_avg)
+                * self._beamstralung_u1(upsilon_avg)
             )
             
     def relative_beamstrahlung_energy_loss_per_collision(self):
@@ -590,9 +648,9 @@ class MachineAndBeamParametersGenerator:
         sigma_x_eff = self.sigma_x() * geom
         denom_size = sigma_x_eff + self.sigma_y()  # m
         
-        delta_BS = self.relative_beamstrahlung_energy_loss_per_emitted_photon()
-        E_b_J = self.energy * 1e9 * cst.e
-        return self.f_rev() * self.n_bunch * self.bunch_intensity * delta_BS * E_b_J     # per beam, per IP
+        delta_bs = self.relative_beamstrahlung_energy_loss_per_emitted_photon()
+        e_b_j = self.energy * 1e9 * cst.e
+        return self.f_rev() * self.n_bunch * self.bunch_intensity * delta_bs * e_b_j     # per beam, per IP
         
     def beta_s(self):
         return (np.abs(self.eta())*self.circumference)/(2*np.pi*self.q_s())
@@ -605,11 +663,11 @@ class MachineAndBeamParametersGenerator:
     def adjust_hourglass_to_beta_y(self, beta_y = 0.1):
         self.hourglass_factor *= beta_y/self.beta_y()
         
-    def adjust_bunch_intensity_to_max_SR_power(self,max_SR_power=50E6):
-        self.bunch_intensity = self.bunch_intensity*max_SR_power/self.tot_SR_power()
+    def adjust_bunch_intensity_to_max_sr_power(self,max_sr_power=50E6):
+        self.bunch_intensity = self.bunch_intensity*max_sr_power/self.tot_sr_power()
 
-    def adjust_n_bunch_to_max_SR_power(self,max_SR_power=50E6):
-        self.n_bunch = self.n_bunch*max_SR_power/self.tot_SR_power()
+    def adjust_n_bunch_to_max_sr_power(self,max_sr_power=50E6):
+        self.n_bunch = self.n_bunch*max_sr_power/self.tot_sr_power()
         
     def adjust_beta_x_to_beta_y(self, beta_y):
         self.beta_x = (self.crossing_angle*beta_y/(2*self.hourglass_factor))**2/self.emittance_x()
@@ -706,9 +764,9 @@ class MachineAndBeamParametersGenerator:
         print(f"  Qs: {self.q_s():.4f}")
         print(f"  beta s: {self.beta_s():.4f}")
         print(f"  sigma_z: {self.sigma_z()*1e3:.1f} mm")
-        print(f"  sigma_z_SR: {self.sigma_z_SR()*1e3:.1f} mm")
+        print(f"  sigma_z_sr: {self.sigma_z_sr()*1e3:.1f} mm")
         print(f"  sigma_delta: {self.sigma_delta()*1e2:.3f} % ({self.beamstrahlung_model})")
-        print(f"  sigma_delta_SR: {self.sigma_delta_SR()*1e2:.3f} %")
+        print(f"  sigma_delta_sr: {self.sigma_delta_sr()*1e2:.3f} %")
         print(f"  SS BS / length factors: {self.beamstrahlung_factor:.3f} / {self.bunch_length_factor:.3f}")
         print(f"  tau_z: {self.tau_z():.1f} turns")
         print(f"  beta_x: {self.beta_x*1e3:.2f} mm")
@@ -724,7 +782,7 @@ class MachineAndBeamParametersGenerator:
         print(f"  beta*y/interaction_length: {self.hourglass_factor:.4f}")
         print(f"  Piwinski: {self.piwinski():.4f}")
         print(f"  {self.n_ip}xi_x/Qs: {self.xz_parameter():.4f}")
-        print(f"  Sync. / BS rad power: {self.tot_SR_power()*1E-6:.1f} / {self.n_ip*self.beamstrahlung_power_per_ip()*1E-6:.2f} MW")
+        print(f"  Sync. / BS rad power: {self.tot_sr_power()*1E-6:.1f} / {self.n_ip*self.beamstrahlung_power_per_ip()*1E-6:.2f} MW")
         print(f"  X-Y emittance ratio: {self.xy_emittance_ratio:.3f}")
         if self.beamstrahlung_lifetime() < 36000:
             print(f"  Beamstrahlung lifetime: {self.beamstrahlung_lifetime():.1f}s")
@@ -732,7 +790,7 @@ class MachineAndBeamParametersGenerator:
             print(f" i4/i2: {self.i4i2}")
 
 
-class _ReferenceGenerator(MachineAndBeamParametersGenerator):
+class _reference_generator(machine_and_beam_parameters_generator):
     """Use the measured IP optics and tagged RF harmonic in the CERN beam calculator."""
 
     def beta_y(self):
@@ -742,3 +800,47 @@ class _ReferenceGenerator(MachineAndBeamParametersGenerator):
     def harmonic_number(self):
         """Use the operating point's harmonic for the RF momentum acceptance."""
         return self.rf_harmonic
+
+
+class _ramp_beam_parameters(machine_and_beam_parameters_generator):
+    """Supply the lattice damping, synchrotron motion and IP beam sizes to CERN's equilibrium."""
+
+    def __init__(self, beam, collisions, ip_betas, strength):
+        super().__init__()
+        self.energy = beam['energy'] * 1e-9  # GeV
+        self.crossing_angle = horizontal_crossing_angle(collisions)
+        # Twiss supplies the beam sizes. The radiation integrals also need the charge at this step.
+        self.bunch_intensity = strength * beam['bunch_population']
+        self.beamstrahlung_model = 'nohg_nocw'
+        self.bunch_length_factor = beam['beamstrahlung_factor']
+        self.n_ip = len(ip_betas)
+        self.beam = beam
+        beta_x, beta_y = ip_betas.T
+        self.ip_sigma_x = np.sqrt(beta_x * beam['emittance_x'])
+        self.ip_sigma_y = np.sqrt(beta_y * beam['emittance_y'])
+
+    def sigma_x(self):
+        """Horizontal rms size [m] at each collision IP."""
+        return self.ip_sigma_x
+
+    def sigma_y(self):
+        """Vertical rms size [m] at each collision IP."""
+        return self.ip_sigma_y
+
+    def tau_z(self):
+        """Longitudinal damping time from the reference lattice [turns]."""
+        return self.beam['longitudinal_damping_time']
+
+    def beta_s(self):
+        """Longitudinal beta [m] used in the equilibrium, from the reference lattice."""
+        beam = self.beam
+        return abs(beam['momentum_compaction'] * beam['circumference'] / (2*np.pi*beam['qs']))
+
+    def sigma_delta_sr(self):
+        """Natural relative rms energy spread of the reference beam."""
+        return self.beam['energy_spread_sr']
+
+    def eqm_bunch_lengths_no_hg_no_cw(self, lengths):
+        """Sum beamstrahlung over the IPs and count the ring's synchrotron radiation once."""
+        # Each local equation already multiplies its collision terms by n_ip.
+        return np.mean(super().eqm_bunch_lengths_no_hg_no_cw(lengths))

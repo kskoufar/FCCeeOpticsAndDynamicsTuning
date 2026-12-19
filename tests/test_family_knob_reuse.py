@@ -6,7 +6,7 @@ import pytest
 import xtrack as xt
 
 from lattice_preparation import knobs
-from lattice_preparation.lattice_io import local_definition_path, read_yaml
+from shared.paths import local_definition_path, read_yaml
 
 
 @pytest.fixture
@@ -21,8 +21,8 @@ def line(temp_context_default_func):
 
 @pytest.mark.parametrize('mode,beam,kind', [('z', 'e', 'additive'), ('t', 'p', 'scale')])
 @pytest.mark.parametrize('section,install,element_type,field,families', [
-    ('TUNE', knobs.install_tune_knobs, xt.Quadrupole, 'k1', {'kqf2': .2, 'kqd1': -.3}),
-    ('CHROMATICITY', knobs.install_chromaticity_knobs, xt.Sextupole, 'k2',
+    ('tune', knobs.install_tune_knobs, xt.Quadrupole, 'k1', {'kqf2': .2, 'kqd1': -.3}),
+    ('chromaticity', knobs.install_chromaticity_knobs, xt.Sextupole, 'k2',
      {'ksf1': .4, 'ksf2': .5, 'ksd1': -.3, 'ksd2': -.6}),
 ])
 def test_family_trims_select_one_beam(mode, beam, kind, section, install, element_type, field,
@@ -48,10 +48,10 @@ def test_family_trims_select_one_beam(mode, beam, kind, section, install, elemen
     with pytest.warns(UserWarning, match='missing'):
         tunes, chromaticities = knobs.install_correction_knobs(
             line, {section: group}, tune_type=kind, chromaticity_type=kind)
-    names = tunes if section == 'TUNE' else chromaticities
-    assert names == [f'{family}_{section.lower()}_corr' for family in families]
+    names = tunes if section == 'tune' else chromaticities
+    assert names == [f'{family}_{section}_corr' for family in families]
     installed = knobs.install_knobs(line, {section: group}, tune_type=kind, chromaticity_type=kind, beam=beam)
-    assert installed[section.lower()] == names
+    assert installed[section] == names
     neutral = 0. if kind == 'additive' else 1.
     for name in names:
         assert line[name] == neutral
@@ -61,7 +61,7 @@ def test_family_trims_select_one_beam(mode, beam, kind, section, install, elemen
         expected = original + .1 if kind == 'additive' else original * 1.1
         assert getattr(line[f'magnet_{family}.{beam}'], field) == pytest.approx(expected)
         assert getattr(env[other][f'magnet_{family}.{other}'], field) == original
-    record = 'tunes' if section == 'TUNE' else 'chromaticity'
+    record = 'tunes' if section == 'tune' else 'chromaticity'
     entry = line.metadata['correction_knobs'][record]
     assert entry['strength_variables'] == [f'{family}.{beam}' for family in families]
     assert entry['knob_names'] == names
@@ -203,11 +203,11 @@ def test_second_order_recipe_selects_quadrupoles_on_one_beam(mode, beam, temp_co
             magnets.append(magnet)
         env.new_line(components=magnets, name=species)
 
-    section = 'SECOND_ORDER_CHROMATICITY'
+    section = 'second_order_chromaticity'
     group = read_yaml(local_definition_path('LCC_108.4.0', mode, 'knobs'))[section]
     with pytest.raises(ValueError, match='select beam'):
         knobs.install_second_order_chrom_knobs(env[beam], group)
-    names = knobs.install_knobs(env[beam], {section: group}, beam=beam)[section.lower()]
+    names = knobs.install_knobs(env[beam], {section: group}, beam=beam)[section]
     assert names == ['dko_arc_f', 'dko_arc_d']
     assert [env[name] for name in names] == [0., 0.]
     env['dko_arc_f'], env['dko_arc_d'] = .01, -.02

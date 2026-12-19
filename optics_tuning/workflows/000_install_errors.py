@@ -10,18 +10,18 @@ import xtrack as xt
 from optics_tuning.error_recipe import install_errors, get_bpm_alignment
 
 
-HERE = Path(__file__).resolve().parent
-INPUT = HERE / 'fccee_z_lcc.json'
-OUTPUT = HERE / 'fccee_z_lcc_errors.json'
-SEED = 12345
+here = Path(__file__).resolve().parent
+input_file = here / 'fccee_z_lcc.json'
+output_file = here / 'fccee_z_lcc_errors.json'
+seed = 12345
 
-env = xt.load(INPUT)
+env = xt.load(input_file)
 line = env.fccee_p_ring
 # Keep the input lattice's tracking models and integration settings.
 line.configure_radiation(model=None)
-install_errors(line, seed=SEED)
-env.to_json(OUTPUT)
-print(f'Saved {OUTPUT}')
+install_errors(line, seed=seed)
+env.to_json(output_file)
+print(f'Saved {output_file}')
 print(line.metadata['tuning_errors']['counts'])
 
 # Each error family starts off. Enable the families needed for the study.

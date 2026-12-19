@@ -44,7 +44,7 @@ def test_weighted_signed_targets_and_group_switch_survive_reload(line, tmp_path)
     pair = dict(elements={'qf': 1, 'qd': -1}, field='ksl[1]',
                 weight=dict(name='pair_weight', value=2.))
     command = dict(knob_name='trim', targets=[pair, dict(elements='bend', field='knl[0]')])
-    recipe = dict(CUSTOM=dict(switch='trim_on', knobs=[command]))
+    recipe = dict(custom=dict(switch='trim_on', knobs=[command]))
     assert knobs.install_knobs(line, recipe)['custom'] == ['trim']
     line['trim'] = .01
     assert line['qf'].ksl[1] == pytest.approx(.02)
@@ -107,30 +107,30 @@ def test_group_cannot_specify_two_lists_of_trims(line):
 
 
 def test_custom_command_cannot_also_gate_a_ring_group(line):
-    recipe = dict(CUSTOM=dict(knobs=[dict(knob_name='shared', targets=[dict(variables='kd')])]),
-                  TUNE=dict(switch='shared', knobs=[dict(knob_name='trim', targets=[dict(variables='kf')])]))
+    recipe = dict(custom=dict(knobs=[dict(knob_name='shared', targets=[dict(variables='kd')])]),
+                  tune=dict(switch='shared', knobs=[dict(knob_name='trim', targets=[dict(variables='kf')])]))
     with pytest.raises(ValueError, match='shared'):
         knobs.install_lattice_knobs(line, recipe)
     assert 'shared' not in line.vars and 'trim' not in line.vars
 
 
 @pytest.mark.parametrize('section,install', [
-    ('ORBIT', knobs.install_orbit_knobs),
-    ('OPTICS', knobs.install_optics_knobs),
-    ('COUPLING', knobs.install_coupling_knobs),
-    ('TUNE', knobs.install_tune_knobs),
-    ('CHROMATICITY', knobs.install_chromaticity_knobs),
-    ('SECOND_ORDER_CHROMATICITY', knobs.install_second_order_chrom_knobs),
-    ('IP_DY', knobs.install_ip_dy_knob),
-    ('IP_DPY', knobs.install_ip_dpy_knob),
-    ('IP_F1001', knobs.install_ip_f1001_real_knob),
-    ('IP_F1001', knobs.install_ip_f1001_imag_knob),
-    ('IP_F1001', knobs.install_ip_f1001_knobs),
-    ('IP_F1010', knobs.install_ip_f1010_real_knob),
-    ('IP_F1010', knobs.install_ip_f1010_imag_knob),
-    ('IP_F1010', knobs.install_ip_f1010_knobs),
-    ('IP_WAIST', knobs.install_ip_ax_knob),
-    ('IP_WAIST', knobs.install_ip_ay_knob),
+    ('orbit', knobs.install_orbit_knobs),
+    ('optics', knobs.install_optics_knobs),
+    ('coupling', knobs.install_coupling_knobs),
+    ('tune', knobs.install_tune_knobs),
+    ('chromaticity', knobs.install_chromaticity_knobs),
+    ('second_order_chromaticity', knobs.install_second_order_chrom_knobs),
+    ('ip_dy', knobs.install_ip_dy_knob),
+    ('ip_dpy', knobs.install_ip_dpy_knob),
+    ('ip_f1001', knobs.install_ip_f1001_real_knob),
+    ('ip_f1001', knobs.install_ip_f1001_imag_knob),
+    ('ip_f1001', knobs.install_ip_f1001_knobs),
+    ('ip_f1010', knobs.install_ip_f1010_real_knob),
+    ('ip_f1010', knobs.install_ip_f1010_imag_knob),
+    ('ip_f1010', knobs.install_ip_f1010_knobs),
+    ('ip_waist', knobs.install_ip_ax_knob),
+    ('ip_waist', knobs.install_ip_ay_knob),
 ])
 def test_missing_section_skips_named_installer_before_accessing_line(section, install):
     for check_only in (True, False):
@@ -140,7 +140,7 @@ def test_missing_section_skips_named_installer_before_accessing_line(section, in
 
 @pytest.mark.parametrize('recipe', [None, {}])
 def test_requesting_custom_knobs_warns_when_the_recipe_has_no_custom_section(recipe):
-    with pytest.warns(UserWarning, match='CUSTOM'):
+    with pytest.warns(UserWarning, match='custom'):
         assert knobs.install_custom_knobs(object(), recipe) == []
 
 

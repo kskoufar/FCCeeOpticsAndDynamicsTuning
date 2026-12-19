@@ -10,18 +10,18 @@ import argparse
 
 import xtrack as xt
 
-HERE = Path(__file__).resolve().parent
-INPUT = HERE / 'fccee_z_lcc_errors.json'
-OUTPUT = HERE / 'fccee_z_lcc_correction_knobs.json'
+here = Path(__file__).resolve().parent
+input_file = here / 'fccee_z_lcc_errors.json'
+output_file = here / 'fccee_z_lcc_correction_knobs.json'
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--input', type=Path, default=INPUT)
-parser.add_argument('--output', type=Path, default=OUTPUT)
+parser.add_argument('--input', type=Path, default=input_file)
+parser.add_argument('--output', type=Path, default=output_file)
 args = parser.parse_args()
-INPUT, OUTPUT = args.input, args.output
+input_file, output_file = args.input, args.output
 
 # Load the lattice with its controls already installed.
-loaded = xt.load(INPUT)
+loaded = xt.load(input_file)
 line = loaded if isinstance(loaded, xt.Line) else loaded.fccee_p_ring
 
 # Complete the workflow switch record using the existing controls.
@@ -31,5 +31,5 @@ for group, switch in dict(optics='on_corr_optics', coupling='on_coupling_corr',
     if switch in line.vars:
         circuits['switches'].setdefault(group, switch)
 
-line.to_json(OUTPUT)
-print('Saved', OUTPUT)
+line.to_json(output_file)
+print('Saved', output_file)

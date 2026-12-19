@@ -10,9 +10,9 @@ analysis = importlib.import_module('performance_observables.da_ma_6d')
 
 def test_ma_actions_and_eight_phase_directions():
     _, grid = analysis.launch_grids()
-    shape = (len(analysis.MA_AMPLITUDES), len(analysis.MA_DELTAS), len(analysis.MA_PHASES))
+    shape = (len(analysis.ma_amplitudes), len(analysis.ma_deltas), len(analysis.ma_phases))
     x, px, y, py = [grid[k].reshape(shape) for k in ('x_norm', 'px_norm', 'y_norm', 'py_norm')]
-    expected = np.broadcast_to(analysis.MA_AMPLITUDES[:, None, None]**2, shape)
+    expected = np.broadcast_to(analysis.ma_amplitudes[:, None, None]**2, shape)
     np.testing.assert_allclose(x*x+px*px, expected, atol=1e-12)
     np.testing.assert_allclose(y*y+py*py, expected, atol=1e-12)
     np.testing.assert_allclose(x, y)
@@ -40,10 +40,10 @@ def test_launch_fixes_physical_longitudinal_coordinates_and_includes_dispersion(
     co.zeta = .001
     co.delta = -.0003
     # A symplectic dispersion transformation, with x += D*pzeta and zeta += D*px.
-    W = np.eye(6)
-    W[0, 5] = 2.
-    W[4, 1] = 2.
-    tw = SimpleNamespace(particle_on_co=co, W_matrix=W[None, :, :],
+    w = np.eye(6)
+    w[0, 5] = 2.
+    w[4, 1] = 2.
+    tw = SimpleNamespace(particle_on_co=co, W_matrix=w[None, :, :],
                          zeta=np.array(co.zeta), delta=np.array(co.delta))
     grid = dict(x_norm=np.array([0., 3.]), px_norm=np.array([0., 1.]),
                 y_norm=np.array([0., 2.]), py_norm=np.zeros(2),
@@ -51,12 +51,12 @@ def test_launch_fixes_physical_longitudinal_coordinates_and_includes_dispersion(
     p = analysis.make_particles(line, tw, grid)
     np.testing.assert_allclose(p.zeta, co.zeta[0], atol=1e-15)
     np.testing.assert_allclose(p.delta, co.delta[0]+grid['delta_offset'], atol=1e-14)
-    expected_x = co.x[0]+3*np.sqrt(analysis.GEMITT_X)+2*(p.pzeta[1]-co.pzeta[0])
+    expected_x = co.x[0]+3*np.sqrt(analysis.gemitt_x)+2*(p.pzeta[1]-co.pzeta[0])
     np.testing.assert_allclose(p.x[1], expected_x, atol=1e-14)
 
 
 def test_separate_action_fits_do_not_alias_horizontal_curvature_into_vertical_slope():
-    actions = analysis.DETUNING_AMPLITUDES**2 * np.array([analysis.GEMITT_X, analysis.GEMITT_Y]) / 2
+    actions = analysis.detuning_amplitudes**2 * np.array([analysis.gemitt_x, analysis.gemitt_y]) / 2
     detuning = np.array([[1.7e5, 2.2e5], [2.2e5, -3.3e5]])
     tunes = np.array([.157, .2]) + actions @ detuning.T
     # The emittances differ by a factor ~500. A joint linear fit to both

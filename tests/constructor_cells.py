@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'lattice_preparation' / '000_construct_lattice.py'
+script = Path(__file__).resolve().parents[1] / 'lattice_preparation' / '000_construct_lattice.py'
 
 
 def cell_source(label):
@@ -10,7 +10,7 @@ def cell_source(label):
     if label == 'local circuits':
         source = cell_source(5)
         return source[source.index('catalogue = inputs.read_yaml'):]
-    for cell in SCRIPT.read_text().split('# %% ')[1:]:
+    for cell in script.read_text().split('# %% ')[1:]:
         title, _, source = cell.partition('\n')
         if title.partition('. ')[0] == str(label):
             return source
@@ -19,17 +19,17 @@ def cell_source(label):
 
 def run_cells(namespace, *labels):
     for label in labels:
-        exec(compile(cell_source(label), str(SCRIPT), 'exec'), namespace)
+        exec(compile(cell_source(label), str(script), 'exec'), namespace)
     return namespace
 
 
 def settings_namespace():
-    namespace = dict(__file__=str(SCRIPT), __name__='interactive_constructor_test',
+    namespace = dict(__file__=str(script), __name__='interactive_constructor_test',
                      beam='p', line_name='test_ring', opposing_beam_line=None, opposing_beam_line_name=None,
                      opposing_beam_input_files=None, opposing_beam_parameters=None,
                      magnet_bore_definitions=None)
     run_cells(namespace, 1, 2)
-    namespace['BEAM'] = 'p'  # The default test fixture contains a single positron line.
+    namespace['beam_selection'] = 'p'  # The default test fixture contains a single positron line.
     return namespace
 
 
@@ -48,7 +48,7 @@ def run_preparation_cells(**settings):
 def run_optics_cells(line, ips):
     namespace = settings_namespace()
     namespace['line'] = line
-    namespace['BEAM_BEAM']['ips'] = ips
+    namespace['beam_beam_settings']['ips'] = ips
     return run_cells(namespace, 7)
 
 

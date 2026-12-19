@@ -9,9 +9,9 @@ from scipy.constants import c
 import xpart as xp
 import xtrack as xt
 
-import errors
-from circuits_and_families import has_installed_field_errors, main_field
-from errors import select_field_elements
+from lattice_preparation import errors
+from lattice_preparation.circuits_and_families import has_installed_field_errors, main_field
+from lattice_preparation.errors import select_field_elements
 
 
 def quadrupole(k1=.2):
@@ -82,7 +82,7 @@ def test_field_modes_and_components(harmonic, category, gain, fixed, random):
     rule = dict(elements=['q'], error_type=harmonic, error_category=category,
                 systematic=2e-4, random_sigma=1e-4)
     if category == 'absolute' and harmonic[0] in ('a', 'b'):
-        rule['B_ref'] = 2.
+        rule['b_ref'] = 2.
     samples = errors.sample_field_errors(line, [rule])
     # Supply a known realization to isolate conversion from random sampling.
     samples['magnets']['q']['field_errors'][harmonic][0]['random'] = 1e-4
@@ -123,15 +123,15 @@ def test_live_and_initial_relative_references(reference, after, tmp_path):
 @pytest.mark.parametrize('category', ['relative', 'absolute'])
 @pytest.mark.parametrize('reference', ['live', 'initial'])
 @pytest.mark.parametrize('harmonic', ['b3', 'a3'])
-@pytest.mark.parametrize('B_ref', [0., 2.])
-def test_external_reference_field_is_independent_of_main_strength(category, reference, harmonic, B_ref):
+@pytest.mark.parametrize('b_ref', [0., 2.])
+def test_external_reference_field_is_independent_of_main_strength(category, reference, harmonic, b_ref):
     line = quadrupole()
     samples = errors.sample_field_errors(line, [dict(elements='q', error_type=harmonic, error_category=category,
-                                                     reference=reference, B_ref=B_ref, systematic=2e-4)])
+                                                     reference=reference, b_ref=b_ref, systematic=2e-4)])
     summary = install_and_enable_fields(line, samples)
     column = 'k2sl' if harmonic == 'a3' else 'k2l'
-    # epsilon * B_ref * 2! / (B_rho * reference_radius^2), integrated over 1.5 m.
-    expected = 2e-4 * B_ref * 2 / (100. * .01**2) * 1.5
+    # epsilon * b_ref * 2! / (B_rho * reference_radius^2), integrated over 1.5 m.
+    expected = 2e-4 * b_ref * 2 / (100. * .01**2) * 1.5
     assert summary[0]['reference'] == 'external'
     assert summary[0]['systematic_integrated'] == pytest.approx(expected)
     assert 'field_reference_strength' not in line.metadata['tuning_errors']['magnets']['q']
@@ -143,10 +143,10 @@ def test_external_reference_field_is_independent_of_main_strength(category, refe
 @pytest.mark.parametrize('standalone', [True, False])
 def test_external_field_failure_leaves_line_ready_for_retry(standalone):
     line = xt.Line(elements={'q': xt.Quadrupole(length=1., k1=.2)})
-    recipe = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01),
-                  FIELD_ERRORS=[dict(elements=['q'], error_category='absolute', harmonics=dict(
+    recipe = dict(truncation=2.5, field_error_defaults=dict(reference_radius=.01),
+                  field_errors=[dict(elements=['q'], error_category='absolute', harmonics=dict(
                       k2=dict(systematic=.001),
-                      a3=dict(systematic=1e-4, units='fraction', B_ref=2.)))])
+                      a3=dict(systematic=1e-4, units='fraction', b_ref=2.)))])
 
     def install():
         if standalone:
@@ -173,7 +173,7 @@ def test_external_field_failure_leaves_line_ready_for_retry(standalone):
 def test_absolute_errors_apply_to_zero_main_field(harmonic, expected):
     line = quadrupole(k1=0.)
     samples = errors.sample_field_errors(line, [dict(elements='q', error_type=harmonic, error_category='absolute',
-                                                     B_ref=2., systematic=2e-4)])
+                                                     b_ref=2., systematic=2e-4)])
     summary = install_and_enable_fields(line, samples)
     assert summary[0]['status'] == 'applied'
     assert line.get_table(attr=True)['k2l', 'q'] == pytest.approx(expected)
@@ -214,7 +214,7 @@ def test_external_reference_length_on_a_two_metre_magnet(integrated, field_integ
     line = quadrupole()
     line['q'].length = 2.
     rule = dict(elements='q', error_type='b1', error_category='absolute',
-                B_ref=.1, integrated=integrated, systematic=.001, units='fraction')
+                b_ref=.1, integrated=integrated, systematic=.001, units='fraction')
     samples = errors.sample_field_errors(line, [rule])
     install_and_enable_fields(line, samples)
     # For b1, the kick is the fractional coefficient times the field integral divided by rigidity.
@@ -226,8 +226,8 @@ def test_legacy_field_units_apply_only_to_b_and_a_coefficients():
     entries = [dict(elements=['q'], harmonics=dict(
         b3=dict(systematic=1.), k1s=dict(systematic=.25),
         k2s=dict(error_category='absolute', integrated=False, systematic=1.)))]
-    definitions = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01, units='1e-4'),
-                       FIELD_ERRORS=entries)
+    definitions = dict(truncation=2.5, field_error_defaults=dict(reference_radius=.01, units='1e-4'),
+                       field_errors=entries)
     errors.install_errors(line, definitions, {})
     line['on_error_field'] = 1.
     assert {row['error_type']: row['units'] for row in errors.get_field_error_summary(line)} == {
@@ -244,7 +244,7 @@ def test_explicit_relative_k_units_and_absolute_native_term_add(units, value):
     entry = dict(elements=['q'], units=units, harmonics=dict(k1s=[
         dict(systematic=value),
         dict(error_category='absolute', integrated=True, units='native', systematic=.2)]))
-    definitions = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01), FIELD_ERRORS=[entry])
+    definitions = dict(truncation=2.5, field_error_defaults=dict(reference_radius=.01), field_errors=[entry])
     errors.install_errors(line, definitions, {})
     line['on_error_field'] = 1.
     assert line.get_table(attr=True)['k1sl', 'q'] == pytest.approx(.001 * (.2 * 1.5) + .2)
@@ -257,8 +257,8 @@ def test_absolute_k_rejects_relative_units_before_installation(level, units):
     term = dict(error_category='absolute', systematic=1.)
     group = dict(elements=['q'], harmonics=dict(k2=term))
     override = {}
-    definitions = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01), FIELD_ERRORS=[group],
-                       ELEMENT_ERROR_OVERRIDES={'q': {'field': {'k2': override}}})
+    definitions = dict(truncation=2.5, field_error_defaults=dict(reference_radius=.01), field_errors=[group],
+                       element_error_overrides={'q': {'field': {'k2': override}}})
     {'group': group, 'harmonic': term, 'element': override}[level]['units'] = units
     with pytest.raises(ValueError, match='native'):
         errors.install_errors(line, definitions, {})
@@ -279,7 +279,7 @@ def test_thin_absolute_field_and_orders_above_the_old_limit():
 def test_relative_and_absolute_contributions_share_a_harmonic_but_have_separate_switches():
     line = quadrupole()
     rules = [dict(elements='q', error_type='b3', reference='live', systematic=2e-4, switch='relative_part'),
-             dict(elements='q', error_type='b3', error_category='absolute', B_ref=2.,
+             dict(elements='q', error_type='b3', error_category='absolute', b_ref=2.,
                   systematic=1e-4, switch='absolute_part')]
     samples = errors.sample_field_errors(line, rules)
     summary = install_and_enable_fields(line, samples)
@@ -340,10 +340,10 @@ def test_field_selectors_only_address_magnets_placed_on_the_selected_line():
 def test_recipe_reports_misspelled_keys_before_sampling(level):
     line = quadrupole()
     rule = dict(magnet_categories=['arc_sextupole'], harmonics={'b3': {}})
-    recipe = dict(TRUNCATION=3., FIELD_ERROR_DEFAULTS=dict(reference_radius=.01), FIELD_ERRORS=[rule],
-                  ELEMENT_ERROR_OVERRIDES={'q': {'field': {'b3': {}}}})
-    target = dict(root=recipe, defaults=recipe['FIELD_ERROR_DEFAULTS'], group=rule,
-                  harmonic=rule['harmonics']['b3'], override=recipe['ELEMENT_ERROR_OVERRIDES']['q']['field']['b3'])
+    recipe = dict(truncation=3., field_error_defaults=dict(reference_radius=.01), field_errors=[rule],
+                  element_error_overrides={'q': {'field': {'b3': {}}}})
+    target = dict(root=recipe, defaults=recipe['field_error_defaults'], group=rule,
+                  harmonic=rule['harmonics']['b3'], override=recipe['element_error_overrides']['q']['field']['b3'])
     target[level]['random_sigam'] = 1.
     with pytest.raises(ValueError, match='unknown key .*random_sigam'):
         errors.sample_errors(line, recipe, {})
@@ -355,13 +355,13 @@ def test_recipe_counts_include_empty_prescriptions_and_respect_exclusions(capsys
     rules = [dict(name='selected twice', elements=['q'], magnet_categories=['custom_quad'],
                   harmonics=dict(b3={})),
              dict(magnet_categories=['ip_to_fd_octupole'], harmonics=dict(b3={}))]
-    recipe = dict(TRUNCATION=3., FIELD_ERROR_DEFAULTS=dict(reference_radius=.01), FIELD_ERRORS=rules)
+    recipe = dict(truncation=3., field_error_defaults=dict(reference_radius=.01), field_errors=rules)
     counts = errors.sample_errors(line, recipe, mapping)['selection_counts']
-    assert counts['FIELD_ERRORS'] == [dict(name='selected twice', count=1), dict(name=None, count=0)]
+    assert counts['field_errors'] == [dict(name='selected twice', count=1), dict(name=None, count=0)]
     errors.print_error_selection_counts(counts)
-    assert capsys.readouterr().out.splitlines()[-1].split() == ['FIELD_ERRORS[1]', '0']
-    recipe['EXCLUDED_ELEMENTS'] = ['q']
-    assert errors.sample_errors(line, recipe, mapping)['selection_counts']['FIELD_ERRORS'][0]['count'] == 0
+    assert capsys.readouterr().out.splitlines()[-1].split() == ['field_errors[1]', '0']
+    recipe['excluded_elements'] = ['q']
+    assert errors.sample_errors(line, recipe, mapping)['selection_counts']['field_errors'][0]['count'] == 0
     rules[0]['magnet_categories'].append('arc_quadrupol')
     with pytest.raises(ValueError, match='Unknown magnet_categories: arc_quadrupol'):
         errors.sample_errors(line, recipe, mapping)
@@ -388,9 +388,9 @@ def test_invalid_field_truncation_override_stops_before_drawing(level, monkeypat
     patch = {}
     settings = term if level == 'harmonic' else patch
     settings['truncation'] = np.nan
-    recipe = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01),
-                  FIELD_ERRORS=[dict(elements=['q'], harmonics=dict(b3=term))],
-                  ELEMENT_ERROR_OVERRIDES={'q': {'field': {'b3': patch}}})
+    recipe = dict(truncation=2.5, field_error_defaults=dict(reference_radius=.01),
+                  field_errors=[dict(elements=['q'], harmonics=dict(b3=term))],
+                  element_error_overrides={'q': {'field': {'b3': patch}}})
     monkeypatch.setattr(errors, 'truncated_normal', lambda *_: pytest.fail('Unexpected random draw'))
     with pytest.raises(ValueError, match='truncation'):
         errors.install_errors(line, recipe, {})
@@ -399,10 +399,10 @@ def test_invalid_field_truncation_override_stops_before_drawing(level, monkeypat
 
 @pytest.mark.parametrize('key', ['random_sigma', 'reference_radius', 'integrated'])
 @pytest.mark.parametrize('level, value, location', [
-    ('defaults', -1., 'FIELD_ERROR_DEFAULTS'),
-    ('group', np.nan, 'FIELD_ERRORS[0]'),
-    ('harmonic', np.inf, 'FIELD_ERRORS[0].harmonics.b3[1]'),
-    ('element', -np.inf, "ELEMENT_ERROR_OVERRIDES['q'].field.b3[1]"),
+    ('defaults', -1., 'field_error_defaults'),
+    ('group', np.nan, 'field_errors[0]'),
+    ('harmonic', np.inf, 'field_errors[0].harmonics.b3[1]'),
+    ('element', -np.inf, "element_error_overrides['q'].field.b3[1]"),
 ])
 def test_invalid_field_setting_identifies_its_recipe_entry(key, level, value, location, monkeypatch):
     line = quadrupole()
@@ -411,8 +411,8 @@ def test_invalid_field_setting_identifies_its_recipe_entry(key, level, value, lo
     elements = [] if level == 'harmonic' else ['q']
     group = dict(elements=elements, random_sigma=.001, reference_radius=.02, integrated=False,
                  harmonics=dict(b3=[{}, term]))
-    recipe = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=defaults,
-                  FIELD_ERRORS=[group], ELEMENT_ERROR_OVERRIDES={'q': {'field': {'b3': [{}, patch]}}})
+    recipe = dict(truncation=2.5, field_error_defaults=defaults,
+                  field_errors=[group], element_error_overrides={'q': {'field': {'b3': [{}, patch]}}})
     settings = {'defaults': defaults, 'group': group, 'harmonic': term, 'element': patch}
     settings[level][key] = value
     monkeypatch.setattr(errors, 'truncated_normal', lambda *_: pytest.fail('Unexpected random draw'))
@@ -432,10 +432,10 @@ def test_field_only_checks_default_even_when_the_rule_overrides_it(key):
 def test_invalid_recipe_radius_stops_before_sampling_even_with_a_harmonic_override(monkeypatch):
     line = quadrupole()
     term = dict(reference_radius=.02, random_sigma=.001)
-    recipe = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=-.01),
-                  FIELD_ERRORS=[dict(elements=['q'], harmonics=dict(b3=term))])
+    recipe = dict(truncation=2.5, field_error_defaults=dict(reference_radius=-.01),
+                  field_errors=[dict(elements=['q'], harmonics=dict(b3=term))])
     monkeypatch.setattr(errors, 'truncated_normal', lambda *_: pytest.fail('Unexpected random draw'))
-    with pytest.raises(ValueError, match=r'FIELD_ERROR_DEFAULTS\.reference_radius'):
+    with pytest.raises(ValueError, match=r'field_error_defaults\.reference_radius'):
         errors.install_errors(line, recipe, {})
     assert 'tuning_errors' not in line.metadata and 'on_error_field' not in line.vars
 
@@ -446,7 +446,7 @@ def test_relative_b3_can_take_its_radius_locally(level):
     term = dict(systematic=.001)
     group = dict(elements=['q'], harmonics=dict(b3=term))
     override = {}
-    recipe = dict(TRUNCATION=2.5, FIELD_ERRORS=[group], ELEMENT_ERROR_OVERRIDES=override)
+    recipe = dict(truncation=2.5, field_errors=[group], element_error_overrides=override)
     if level == 'element':
         override['q'] = dict(field=dict(b3=dict(reference_radius=.02)))
     elif level == 'group':
@@ -461,9 +461,9 @@ def test_relative_b3_can_take_its_radius_locally(level):
 
 def test_only_field_conversions_with_a_radius_power_require_a_radius():
     line = quadrupole()
-    harmonics = dict(b2=dict(systematic=.001), b1=dict(B_ref=2., systematic=.001),
+    harmonics = dict(b2=dict(systematic=.001), b1=dict(b_ref=2., systematic=.001),
                      k2=dict(error_category='absolute', systematic=.001), k2s=dict(systematic=.001))
-    recipe = dict(TRUNCATION=2.5, FIELD_ERRORS=[dict(elements=['q'], harmonics=harmonics)])
+    recipe = dict(truncation=2.5, field_errors=[dict(elements=['q'], harmonics=harmonics)])
     harmonics['a3'] = dict(systematic=.001)
     with pytest.raises(ValueError, match='a3 needs reference_radius'):
         errors.install_errors(line, recipe, {})
@@ -482,8 +482,8 @@ def test_relative_b3_and_a3_use_their_declared_radii():
     line = quadrupole()
     entry = dict(elements=['q'], harmonics=dict(
         b3=dict(systematic=.001), a3=dict(systematic=.001, reference_radius=.04)))
-    recipe = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.02),
-                  FIELD_ERRORS=[entry])
+    recipe = dict(truncation=2.5, field_error_defaults=dict(reference_radius=.02),
+                  field_errors=[entry])
     metadata = errors.install_errors(line, recipe, {})
     line['on_error_field'] = 1.
     assert metadata['installations'][0]['reference_radius_m'] == .02
@@ -537,7 +537,7 @@ def test_empty_selection_and_nonmagnetic_initial_reference_are_reported():
     ({'reference': 'wrong'}, 'reference'),
     ({'units': 'wrong'}, 'units'),
     ({'reference_radius': 0.}, 'reference_radius'),
-    ({'error_category': 'absolute'}, 'B_ref')])
+    ({'error_category': 'absolute'}, 'b_ref')])
 def test_field_settings_do_not_silently_change_physical_conventions(settings, message):
     line = quadrupole()
     rule = dict(elements='q', error_type='b3', **settings)
@@ -638,7 +638,7 @@ def sample_rules(line, rules, api):
     for rule in rules:
         settings = {k: v for k, v in rule.items() if k not in ('elements', 'error_type')}
         entries.append(dict(elements=[rule['elements']], harmonics={rule['error_type']: settings}))
-    definitions = dict(TRUNCATION=3., FIELD_ERROR_DEFAULTS=dict(reference_radius=.01), FIELD_ERRORS=entries)
+    definitions = dict(truncation=3., field_error_defaults=dict(reference_radius=.01), field_errors=entries)
     return errors.sample_errors(line, definitions, {})
 
 
@@ -646,7 +646,7 @@ def sample_rules(line, rules, api):
 @pytest.mark.parametrize('kind', ['Quadrupole', 'Multipole'])
 @pytest.mark.parametrize('skew', [False, True])
 @pytest.mark.parametrize('reverse', [False, True])
-@pytest.mark.parametrize('relative_input', ['field', 'gradient', 'gradient_with_B_ref'])
+@pytest.mark.parametrize('relative_input', ['field', 'gradient', 'gradient_with_b_ref'])
 def test_live_and_absolute_main_errors_add_independently(
         api, kind, skew, reverse, relative_input, tmp_path):
     if kind == 'Quadrupole':
@@ -665,8 +665,8 @@ def test_live_and_absolute_main_errors_add_independently(
                   systematic=.1, switch='relative_part'),
              dict(elements='m', error_type='k1s' if skew else 'k1',
                   error_category='absolute', integrated=True, systematic=.02, switch='absolute_part')]
-    if relative_input == 'gradient_with_B_ref':
-        rules[0]['B_ref'] = 2.  # Direct k inputs use the main strength, not B_ref.
+    if relative_input == 'gradient_with_b_ref':
+        rules[0]['b_ref'] = 2.  # Direct k inputs use the main strength, not b_ref.
     samples = sample_rules(line, list(reversed(rules)) if reverse else rules, api)
     errors.install_magnet_field_errors(line, samples)
     summary = errors.get_field_error_summary(line)
@@ -777,7 +777,7 @@ def test_absolute_errors_need_no_main_order_for_a_mixed_multipole(api, external,
     rule = dict(elements='m', error_type='b3' if external else 'k2',
                 error_category='absolute', systematic=.001)
     if external:
-        rule['B_ref'] = 2.
+        rule['b_ref'] = 2.
     samples = sample_rules(line, [rule], api)
     assert samples['groups'][0]['order'] is None
     errors.install_magnet_field_errors(line, samples)
@@ -813,9 +813,9 @@ def test_older_multi_element_records_keep_per_element_field_values():
 
 @pytest.mark.parametrize('api', ['field_only', 'common'])
 @pytest.mark.parametrize('reference', ['live', 'initial'])
-def test_gradient_B_ref_does_not_hide_an_ambiguous_main_order(api, reference):
+def test_gradient_b_ref_does_not_hide_an_ambiguous_main_order(api, reference):
     line = xt.Line(elements={'m': xt.Multipole(knl=[.01, .3]), 'd': xt.Drift(length=1.)})
-    rule = dict(elements='m', error_type='k2', reference=reference, B_ref=2., systematic=.01)
+    rule = dict(elements='m', error_type='k2', reference=reference, b_ref=2., systematic=.01)
     with pytest.raises(ValueError, match='main_order'):
         samples = sample_rules(line, [rule], api)
         errors.install_magnet_field_errors(line, samples)
@@ -824,7 +824,7 @@ def test_gradient_B_ref_does_not_hide_an_ambiguous_main_order(api, reference):
 @pytest.mark.parametrize('location', ['defaults', 'override'])
 @pytest.mark.parametrize('reference', ['live', 'initial'])
 @pytest.mark.parametrize('skew', [False, True])
-def test_gradient_B_ref_in_defaults_or_overrides_keeps_the_lattice_reference(
+def test_gradient_b_ref_in_defaults_or_overrides_keeps_the_lattice_reference(
         location, reference, skew, tmp_path):
     line = xt.Line(elements={'m': xt.Multipole(
         knl=[0., 0.], main_order=1, main_is_skew=skew), 'd': xt.Drift(length=1.)})
@@ -832,14 +832,14 @@ def test_gradient_B_ref_in_defaults_or_overrides_keeps_the_lattice_reference(
     array = line.ref['m'].ksl if skew else line.ref['m'].knl
     array[1] = line.ref['base_strength']
     harmonic = 'k1s' if skew else 'k1'
-    definitions = dict(TRUNCATION=3., FIELD_ERROR_DEFAULTS=dict(reference_radius=.01), FIELD_ERRORS=[
+    definitions = dict(truncation=3., field_error_defaults=dict(reference_radius=.01), field_errors=[
         dict(elements=['m'], harmonics={harmonic: dict(reference=reference, systematic=.1)}),
         dict(elements=['m'], harmonics={harmonic: dict(
             error_category='absolute', integrated=True, systematic=.02)})])
     if location == 'defaults':
-        definitions['FIELD_ERROR_DEFAULTS']['B_ref'] = 2.
+        definitions['field_error_defaults']['b_ref'] = 2.
     else:
-        definitions['ELEMENT_ERROR_OVERRIDES'] = {'m': {'field': {harmonic: [{'B_ref': 2.}, {}]}}}
+        definitions['element_error_overrides'] = {'m': {'field': {harmonic: [{'b_ref': 2.}, {}]}}}
     samples = errors.sample_errors(line, definitions, {})
     errors.install_magnet_field_errors(line, samples)
     summary = errors.get_field_error_summary(line)
@@ -1239,9 +1239,9 @@ def test_corrector_alignment_respects_only_requested_element_exclusions(name, ex
     path = tmp_path / 'alignment_input.json'
     line.to_json(path)
     line = xt.load(path, with_progress=False)
-    definitions = dict(TRUNCATION=3., FIELD_ERROR_DEFAULTS=dict(reference_radius=.01),
-                       EXCLUDED_ELEMENTS=[name] if excluded else [],
-                       MAGNET_MISALIGNMENT_ERRORS=[dict(elements=[name], axes=dict(
+    definitions = dict(truncation=3., field_error_defaults=dict(reference_radius=.01),
+                       excluded_elements=[name] if excluded else [],
+                       magnet_misalignment_errors=[dict(elements=[name], axes=dict(
                            shift_x=dict(systematic=.0001), rot_s_rad=dict(systematic=.0002)))])
     samples = errors.sample_errors(line, definitions, {})
     assert (name in samples['magnets']) == (not excluded)
@@ -1272,16 +1272,16 @@ def test_zero_length_quadrupole_accepts_an_absolute_integrated_error(tmp_path):
 @pytest.mark.parametrize('source', ['field', 'alignment', 'both'])
 @pytest.mark.parametrize('mapped', [False, True])
 def test_zero_length_sampling_matches_the_same_magnets_with_a_drift(source, mapped, tmp_path):
-    definitions = dict(TRUNCATION=3., FIELD_ERROR_DEFAULTS=dict(reference_radius=.01))
+    definitions = dict(truncation=3., field_error_defaults=dict(reference_radius=.01))
     names = ['q1', 'q2']
     if source in ('field', 'both'):
-        definitions['FIELD_ERRORS'] = [dict(elements=names, harmonics=dict(
+        definitions['field_errors'] = [dict(elements=names, harmonics=dict(
             k1=dict(error_category='absolute', units='native', integrated=True,
                     systematic=.01, random_sigma=.002),
             k2s=dict(error_category='absolute', units='native', integrated=True,
                      systematic=-.02, random_sigma=.001)))]
     if source in ('alignment', 'both'):
-        definitions['MAGNET_MISALIGNMENT_ERRORS'] = [dict(elements=names, axes=dict(
+        definitions['magnet_misalignment_errors'] = [dict(elements=names, axes=dict(
             shift_x=dict(systematic=.0001, random_sigma=.00002),
             rot_s_rad=dict(systematic=-.0002, random_sigma=.00001)))]
     mapping = {'Q': [dict(circuit='CQ', region='test', category='test_quadrupole',
@@ -1337,7 +1337,7 @@ def test_zero_length_arc_signs_require_geometry_only_for_a_nonzero_systematic(
     elements = {f'end_straight_start_ds_{i}': xt.Marker() for i in range(markers)}
     elements['q'] = xt.Multipole(knl=[0., .3])
     line = xt.Line(elements=elements)
-    definitions = dict(TRUNCATION=3., FIELD_ERROR_DEFAULTS=dict(reference_radius=.01), FIELD_ERRORS=[dict(
+    definitions = dict(truncation=3., field_error_defaults=dict(reference_radius=.01), field_errors=[dict(
         elements=['q'], harmonics=dict(k1=dict(error_category='absolute', units='native',
             integrated=True, systematic=systematic, random_sigma=.002, systematic_sign='alternating_arcs')))])
     if systematic:
@@ -1358,7 +1358,7 @@ def test_zero_length_magnetic_centre_signs_require_arc_geometry(markers):
     elements['q'] = xt.Multipole(knl=[0., .3])
     line = xt.Line(elements=elements)
     mapping = {'Q': [dict(circuit=None, region=None, category='arc_quadrupole', elements=['q'])]}
-    definitions = dict(TRUNCATION=3., FIELD_ERROR_DEFAULTS=dict(reference_radius=.01), MAGNETIC_CENTRE_ERRORS=dict(
+    definitions = dict(truncation=3., field_error_defaults=dict(reference_radius=.01), magnetic_centre_errors=dict(
         arc_quadrupole=dict(shift_x=dict(systematic=.000033))))
     message = 'positive line length' if markers else 'Expected eight arc starts'
     with pytest.raises(ValueError, match=message):
@@ -1373,10 +1373,10 @@ def test_valid_arc_indices_are_preserved_for_element_overrides():
         elements[f'q{i}'] = xt.Multipole(knl=[0., .3])
     line = xt.Line(elements=elements)
     names = [f'q{i}' for i in range(8)]
-    definitions = dict(TRUNCATION=3., FIELD_ERROR_DEFAULTS=dict(reference_radius=.01), FIELD_ERRORS=[dict(
+    definitions = dict(truncation=3., field_error_defaults=dict(reference_radius=.01), field_errors=[dict(
         elements=names, harmonics=dict(k1=dict(error_category='absolute', units='native',
                                               integrated=True, systematic=.01)))],
-        ELEMENT_ERROR_OVERRIDES={'q0': {'field': {'k1': {'systematic_sign': 'alternating_arcs'}}}})
+        element_error_overrides={'q0': {'field': {'k1': {'systematic_sign': 'alternating_arcs'}}}})
     sampled = errors.sample_errors(line, definitions, {})
     # Thin quads lie just before the following marker; the final one wraps to arc 0.
     assert [sampled['magnets'][name]['arc_index'] for name in names] == [1, 2, 3, 4, 5, 6, 7, 0]
@@ -1385,10 +1385,10 @@ def test_valid_arc_indices_are_preserved_for_element_overrides():
 
 def test_unknown_zero_multipole_accepts_explicit_absolute_errors_and_alignment():
     line = xt.Line(elements={'idle': xt.Multipole(knl=[0.]), 'gap': xt.Drift(length=1.)})
-    definitions = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01),
-                       FIELD_ERRORS=[dict(elements=['idle'], error_category='absolute', units='native',
+    definitions = dict(truncation=2.5, field_error_defaults=dict(reference_radius=.01),
+                       field_errors=[dict(elements=['idle'], error_category='absolute', units='native',
                                           harmonics={'k2': dict(systematic=.003)})],
-                       MAGNET_MISALIGNMENT_ERRORS=[dict(elements=['idle'],
+                       magnet_misalignment_errors=[dict(elements=['idle'],
                                                        axes={'shift_x': dict(systematic=1e-4)})])
     metadata = errors.install_errors(line, definitions, {})
     line['on_error_field'] = line['on_error_alignment'] = 1.
@@ -1401,8 +1401,8 @@ def test_unknown_zero_multipole_accepts_explicit_absolute_errors_and_alignment()
 
 def test_main_error_follows_a_declared_skew_main_component():
     line = xt.Line(elements={'q': xt.Quadrupole(length=1.5, k1s=.2, main_is_skew=True)})
-    definitions = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(reference_radius=.01),
-                       FIELD_ERRORS=[dict(elements=['q'], reference='live',
+    definitions = dict(truncation=2.5, field_error_defaults=dict(reference_radius=.01),
+                       field_errors=[dict(elements=['q'], reference='live',
                                           harmonics={'main': dict(systematic=.01)})])
     samples = errors.sample_errors(line, definitions, {})
     assert set(samples['magnets']['q']['field_errors']) == {'a2'}

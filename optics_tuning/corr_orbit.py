@@ -7,11 +7,11 @@ import xtrack as xt
 
 from lattice_preparation.errors import get_bpm_alignment_variables
 from lattice_preparation.knobs import knob_magnet_groups
-from optics_tuning.correction_optimizer import CorrectionOptimizer
+from optics_tuning.correction_optimizer import correction_optimizer
 from optics_tuning.response_builders import combine_corrector_responses, orbit_response
 
 
-DEFAULT_ORBIT_CORR_SETTINGS = SimpleNamespace(
+default_orbit_corr_settings = SimpleNamespace(
     orbit_tol=1e-5,
     rcond=1e-6,
 )
@@ -23,7 +23,7 @@ def build_orbit_corr_optimizer(line, reference, *, plane, observation_names,
     if plane not in ('x', 'y'):
         raise ValueError('Orbit plane must be x or y')
     if settings is None:
-        settings = copy(DEFAULT_ORBIT_CORR_SETTINGS)
+        settings = copy(default_orbit_corr_settings)
     circuits = line.metadata['correction_knobs']['orbit']
     alignment = get_bpm_alignment_variables(line)
     monitors = list(observation_names)
@@ -39,7 +39,7 @@ def build_orbit_corr_optimizer(line, reference, *, plane, observation_names,
     vary = []
     for knob in circuits[plane]['knobs']:
         vary.append(xt.Vary(knob, step=1e-7))
-    optimizer = CorrectionOptimizer(
+    optimizer = correction_optimizer(
         line=line, reference_twiss=reference, settings=settings,
         method='4d', delta0=0., chrom=False, radiation_integrals=False,
         allow_twiss_failure=False,

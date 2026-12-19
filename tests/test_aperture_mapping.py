@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 import xtrack as xt
 
-import errors
-from circuits_and_families import build_magnet_bore_mapping
+from lattice_preparation import errors
+from lattice_preparation.circuits_and_families import build_magnet_bore_mapping
 
 
 def model():
@@ -18,9 +18,9 @@ def model():
         'straight_q': xt.Quadrupole(length=1., k1=.2),
         'rest': xt.Drift(length=1.)})
     definitions = dict(
-        BEAM_DIRECTIONS={'p': 'clockwise', 'e': 'counterclockwise'},
-        BEAM_APERTURES={'p': {'DS3R': 2, 'ARC34': 2}, 'e': {'DS3R': 1, 'ARC34': 1}},
-        REGION_BOUNDARIES={'p': {'DS3R': ['a', 'b'], 'ARC34': ['b', 'c']},
+        beam_directions={'p': 'clockwise', 'e': 'counterclockwise'},
+        beam_apertures={'p': {'DS3R': 2, 'ARC34': 2}, 'e': {'DS3R': 1, 'ARC34': 1}},
+        region_boundaries={'p': {'DS3R': ['a', 'b'], 'ARC34': ['b', 'c']},
                            'e': {'DS3R': ['b', 'a'], 'ARC34': ['c', 'b']}})
     return line, definitions
 
@@ -75,21 +75,21 @@ def test_a_magnet_crossing_a_section_boundary_is_not_assigned_from_its_centre():
         'b': xt.Marker(), 'rest': xt.Drift(length=1.)})
     # Inserting inside the quadrupole creates slices of one physical parent.
     line.insert('middle', xt.Marker(), at=.5)
-    definitions = dict(BEAM_DIRECTIONS={'p': 'clockwise'}, BEAM_APERTURES={'p': {'DS': 2, 'ARC': 1}},
-                       REGION_BOUNDARIES={'p': {'DS': ['a', 'middle'], 'ARC': ['middle', 'b']}})
+    definitions = dict(beam_directions={'p': 'clockwise'}, beam_apertures={'p': {'DS': 2, 'ARC': 1}},
+                       region_boundaries={'p': {'DS': ['a', 'middle'], 'ARC': ['middle', 'b']}})
     assert 'q' not in build_magnet_bore_mapping(line, 'p', definitions)['magnets']
 
 
 def test_overlap_is_not_resolved_by_dictionary_order():
     line, definitions = model()
-    definitions['REGION_BOUNDARIES']['p']['ARC34'] = ['a', 'c']
+    definitions['region_boundaries']['p']['ARC34'] = ['a', 'c']
     with pytest.raises(ValueError, match='Overlapping magnet bore sections for q'):
         build_magnet_bore_mapping(line, 'p', definitions)
 
 
 def test_missing_marker_is_not_replaced_with_a_catalogue_region():
     line, definitions = model()
-    definitions['REGION_BOUNDARIES']['p']['DS3R'][0] = 'missing_json_marker'
+    definitions['region_boundaries']['p']['DS3R'][0] = 'missing_json_marker'
     with pytest.raises(KeyError, match='missing_json_marker'):
         build_magnet_bore_mapping(line, 'p', definitions)
 
@@ -97,9 +97,9 @@ def test_missing_marker_is_not_replaced_with_a_catalogue_region():
 @pytest.mark.parametrize('catalogue_region', ['INS3', 'DS3R', 'unknown', None])
 def test_sampling_uses_physical_region_and_preserves_catalogue_region(catalogue_region):
     line, definitions = model()
-    rule = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(
+    rule = dict(truncation=2.5, field_error_defaults=dict(
         reference_radius=.01, units='1e-4', reference_frame='aperture_2_clockwise'),
-        FIELD_ERRORS=[dict(elements=['q'], harmonics=dict(a2=dict(systematic=1., random_sigma=.2)))])
+        field_errors=[dict(elements=['q'], harmonics=dict(a2=dict(systematic=1., random_sigma=.2)))])
     catalogue = {'Q': [dict(region=catalogue_region, circuit=None, category='arc_quadrupole', elements=['q'])]}
     original = deepcopy(catalogue)
     bores = build_magnet_bore_mapping(line, 'p', definitions)
@@ -117,9 +117,9 @@ def test_sampling_uses_physical_region_and_preserves_catalogue_region(catalogue_
 def test_moving_the_same_magnet_to_an_unmapped_straight_does_not_reuse_its_catalogue_aperture():
     line, definitions = model()
     moved = line.env.new_line(components=['a', 'rest', 'b', 'd', 'c', 'q'])
-    rule = dict(TRUNCATION=2.5, FIELD_ERROR_DEFAULTS=dict(
+    rule = dict(truncation=2.5, field_error_defaults=dict(
         reference_radius=.01, reference_frame='aperture_2_clockwise'),
-        FIELD_ERRORS=[dict(elements=['q'], harmonics=dict(a2=dict(systematic=1.)))])
+        field_errors=[dict(elements=['q'], harmonics=dict(a2=dict(systematic=1.)))])
     catalogue = {'Q': [dict(region='DS3R', circuit=None, category='arc_quadrupole', elements=['q'])]}
     bores = build_magnet_bore_mapping(moved, 'p', definitions)
     with pytest.raises(ValueError, match='No magnet bore for q'):

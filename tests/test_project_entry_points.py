@@ -12,18 +12,18 @@ import pytest
 import xtrack as xt
 
 
-ROOT = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[1]
 
 
 def test_correction_workflow_imports_from_project_root():
-    command = [sys.executable, '-E', '-c', 'from optics_tuning.workflows.correction_workflow import FCCeeCorrection']
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=30)
+    command = [sys.executable, '-E', '-c', 'from optics_tuning.workflows.correction_workflow import fccee_correction']
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
 
 
 def test_prepared_knob_handoff_help_without_loading_a_machine():
     command = [sys.executable, '-m', 'optics_tuning.workflows.001_install_correction_knobs', '--help']
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     assert '--input' in result.stdout and '--output' in result.stdout
 
@@ -50,7 +50,7 @@ def test_001_preserves_already_installed_controls(temp_context_default_func, tmp
 
     command = [sys.executable, '-m', 'optics_tuning.workflows.001_install_correction_knobs',
                '--input', str(path), '--output', str(output)]
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=30)
 
     assert result.returncode == 0, result.stderr
     loaded = xt.load(output, with_progress=False)
@@ -76,7 +76,7 @@ def test_002_switches_off_radiation_before_reference(temp_context_default_func, 
         assert line['bend'].radiation_flag == 0
         raise StopIteration('Reference checked')
 
-    monkeypatch.setattr('shared.paths.PROJECT_ROOT', tmp_path)
+    monkeypatch.setattr('shared.paths.project_root', tmp_path)
     monkeypatch.setattr('optics_tuning.workflows.correction_workflow.prepare_reference',
                         check_reference_line)
     with pytest.raises(StopIteration, match='Reference checked'):
@@ -91,8 +91,8 @@ def test_002_switches_off_radiation_before_reference(temp_context_default_func, 
 def test_analysis_uses_the_existing_saved_machine_location(name, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     analysis = importlib.import_module(name)
-    assert analysis.INPUT == ROOT / 'response_api_class' / 'machine.json'
-    assert analysis.OUTPUT_DIR.parent == ROOT / 'analysis'
+    assert analysis.input_file == root / 'response_api_class' / 'machine.json'
+    assert analysis.output_dir.parent == root / 'analysis'
 
 
 @pytest.mark.parametrize('tune_mode,chroma_mode', [
@@ -172,7 +172,7 @@ def test_analysis_temporarily_restores_initial_controls_then_corrected_values(
     block = ast.Module(body=main.body[start:end] + [saved, reference_scan], type_ignores=[])
     code = compile(block, str(source_path), 'exec')
     namespace = dict(line=line, settings={}, ideal_knob_settings=analysis.ideal_knob_settings,
-                     CO_SEARCH_AT=analysis.CO_SEARCH_AT,
+                     co_search_at=analysis.co_search_at,
                      deltas=np.array([0.]), indices=np.array([0]), scan_momentum=scan)
     if scan_fails:
         with pytest.raises(RuntimeError, match='Reference scan failed'):

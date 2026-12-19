@@ -82,7 +82,7 @@ def test_chromaticity_response_and_ideal_targets(chromaticity_module, monkeypatc
     if mode == 'legacy_additive':
         knobs = chromaticity_module.install_chromaticity_knobs(line)
         line.metadata['correction_knobs']['chromaticity'] = dict(
-            family_knobs=list(chromaticity_module.SEXTUPOLE_FAMILY_KNOBS),
+            family_knobs=list(chromaticity_module.sextupole_family_knobs),
             knobs=knobs, units='m^-3', nominal_values=dict.fromkeys(knobs, 0.))
     else:
         from lattice_preparation.knobs import install_chromaticity_knobs

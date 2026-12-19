@@ -12,7 +12,7 @@ from test_ip_f1001 import twiss
 
 def commands(definitions, ip):
     return [ip_entry(definitions[group], ip, part)['knob_name']
-            for group in ('IP_F1001', 'IP_F1010') for part in ('real', 'imag')]
+            for group in ('ip_f1001', 'ip_f1010') for part in ('real', 'imag')]
 
 
 def coupling_at(table, ip):
@@ -47,13 +47,13 @@ def test_108_coupling_knobs_share_trims_and_switch_independently(mode, beam, cha
     for term, install, shifts in (
             ('f1001', knobs.install_ip_f1001_knobs, (3e-5, -2e-5)),
             ('f1010', knobs.install_ip_f1010_knobs, (-1e-5, 4e-5))):
-        group = definitions['IP_' + term.upper()]
+        group = definitions['ip_' + term]
         section = {'knobs': group['knobs'][beam]}
         re_cmd, im_cmd = install(line, group, ip=ip)
         assert (re_cmd, im_cmd) == (f'{ip}_{term}_re_corr', f'{ip}_{term}_im_corr')
         assert line[f'on_ip_{term}_corr'] == line[re_cmd] == line[im_cmd] == 0.
         selected = [entry for entry in section['knobs'] if entry['match_at'] == ip]
-        batch = {'IP_' + term.upper(): {**group, 'knobs': {beam: selected}}}
+        batch = {'ip_' + term: {**group, 'knobs': {beam: selected}}}
         assert knobs.install_knobs(line, batch)['ip_' + term] == [re_cmd, im_cmd]
         expected[term] = np.zeros(len(hosts))
         for component, shift in zip(('real', 'imag'), shifts):
@@ -73,15 +73,15 @@ def test_108_coupling_knobs_share_trims_and_switch_independently(mode, beam, cha
 def test_nominal_signed_coupling_knobs_and_bump_closure_at_all_ips():
     line, definitions = native_line(), ip_recipe()
     reference = twiss(line)
-    groups = {g: definitions[g] for g in ('IP_F1001', 'IP_F1010')}
+    groups = {g: definitions[g] for g in ('ip_f1001', 'ip_f1010')}
     knobs.install_lattice_knobs(line, groups)
     singles = np.eye(4) * 1e-4
     mixed = np.array([2, -4, 3, -1]) * 1e-5
     switches = [g['switch'] for g in groups.values()]
     assert all(line[name] == 0. for name in switches)
     line.set(dict.fromkeys(switches, 1.))
-    for ip in ips(groups['IP_F1001']):
-        entry = ip_entry(groups['IP_F1001'], ip, 'real')
+    for ip in ips(groups['ip_f1001']):
+        entry = ip_entry(groups['ip_f1001'], ip, 'real')
         names = commands(groups, ip)
         assert all(line[n] == 0. for n in names)
         hosts = [w['elements'] for w in entry['targets']]
@@ -106,11 +106,11 @@ def test_nominal_signed_coupling_knobs_and_bump_closure_at_all_ips():
         line.set(dict.fromkeys(names, 0.))
 
     # Activate all four insertions at once with different signed settings.
-    for i, ip in enumerate(ips(groups['IP_F1001'])):
+    for i, ip in enumerate(ips(groups['ip_f1001'])):
         target = mixed * (-1)**i
         line.set(dict(zip(commands(groups, ip), target, strict=True)))
     measured = twiss(line)
-    for ip in ips(groups['IP_F1001']):
+    for ip in ips(groups['ip_f1001']):
         target = [line[n] for n in commands(groups, ip)]
         assert coupling_at(measured, ip) - coupling_at(reference, ip) == pytest.approx(target, abs=5e-7)
 
@@ -119,21 +119,21 @@ def test_seeded_individual_sum_knob_switch_and_reload(tmp_path):
     line, definitions = native_line(), ip_recipe()
     ip = 'ipa'
     line.ref['sf1a.0.p'].ksl[1] += 2e-8
-    knobs.install_ip_f1001_real_knob(line, definitions['IP_F1001'], ip=ip)
+    knobs.install_ip_f1001_real_knob(line, definitions['ip_f1001'], ip=ip)
     old = commands(definitions, ip)[0]
-    line[old], line[definitions['IP_F1001']['switch']] = 2e-5, 1.
+    line[old], line[definitions['ip_f1001']['switch']] = 2e-5, 1.
     before = twiss(line)
     baseline = coupling_at(before, ip)
-    exit_name = ip_entry(definitions['IP_F1010'], ip, 'real')['exit']
+    exit_name = ip_entry(definitions['ip_f1010'], ip, 'real')['exit']
     assert abs(baseline[2]) > 1e-7
-    entry = ip_entry(definitions['IP_F1010'], ip, 'real')
+    entry = ip_entry(definitions['ip_f1010'], ip, 'real')
     command = entry['knob_name']
-    switch = definitions['IP_F1010']['switch'] = 'enable_sum_resonance'
+    switch = definitions['ip_f1010']['switch'] = 'enable_sum_resonance'
     knobs.match_ip_f1010_real_knob(line, definitions, ip=ip)
     assert (line[command], line[switch]) == (0., 0.)
     assert 'on_' + command not in line.vars
     assert coupling_at(twiss(line), ip) == pytest.approx(baseline, abs=2e-9)
-    assert (line[old], line[definitions['IP_F1001']['switch']]) == (2e-5, 1.)
+    assert (line[old], line[definitions['ip_f1001']['switch']]) == (2e-5, 1.)
     assert 'ipd_f1010_re_corr' not in line.vars
     line[switch] = 1.
     for target in (0., -1e-4, 1e-4):
@@ -147,7 +147,7 @@ def test_seeded_individual_sum_knob_switch_and_reload(tmp_path):
     path = tmp_path / 'coupled.json'
     line.to_json(path)
     line = xt.load(path, with_progress=False)
-    knobs.install_ip_f1010_real_knob(line, definitions['IP_F1010'], ip=ip)
+    knobs.install_ip_f1010_real_knob(line, definitions['ip_f1010'], ip=ip)
     assert coupling_at(twiss(line), ip) == pytest.approx(expected, abs=5e-8)
     ideal = ideal_knob_settings(line)
     assert ideal[switch] == 0.
@@ -160,13 +160,13 @@ def test_individually_calibrated_coupling_knobs_with_mixed_commands():
     ip = 'ipg'
     line.ref['sf1a.0.p'].ksl[1] += 2e-8
     reference = twiss(line)
-    exit_name = ip_entry(definitions['IP_F1010'], ip, 'real')['exit']
+    exit_name = ip_entry(definitions['ip_f1010'], ip, 'real')['exit']
     names = commands(definitions, ip)
     knobs.match_ip_f1001_real_knob(line, definitions, ip=ip)
     knobs.match_ip_f1001_imag_knob(line, definitions, ip=ip)
     knobs.match_ip_f1010_real_knob(line, definitions, ip=ip)
     knobs.match_ip_f1010_imag_knob(line, definitions, ip=ip)
-    switches = [definitions[g]['switch'] for g in ('IP_F1001', 'IP_F1010')]
+    switches = [definitions[g]['switch'] for g in ('ip_f1001', 'ip_f1010')]
     assert all(line[n] == 0. for n in names + switches)
     assert coupling_at(twiss(line), ip) == pytest.approx(coupling_at(reference, ip), abs=2e-9)
     line.set(dict.fromkeys(switches, 1.))
@@ -181,17 +181,17 @@ def test_individually_calibrated_coupling_knobs_with_mixed_commands():
 def test_joint_dispersion_and_f1001_match_preserves_active_f1010_knob():
     line, definitions = native_line(), ip_recipe()
     ip = 'ipd'
-    definitions['IP_DY']['switch'] = 'enable_ipd_dispersion'
+    definitions['ip_dy']['switch'] = 'enable_ipd_dispersion'
     line.ref['sf1a.0.p'].ksl[1] += 2e-8
-    knobs.install_ip_f1010_imag_knob(line, definitions['IP_F1010'], ip=ip)
-    sum_knob = ip_entry(definitions['IP_F1010'], ip, 'imag')['knob_name']
-    line[definitions['IP_F1010']['switch']], line[sum_knob] = 1., 2e-5
+    knobs.install_ip_f1010_imag_knob(line, definitions['ip_f1010'], ip=ip)
+    sum_knob = ip_entry(definitions['ip_f1010'], ip, 'imag')['knob_name']
+    line[definitions['ip_f1010']['switch']], line[sum_knob] = 1., 2e-5
     reference = twiss(line)
     knobs.match_ip_knobs(line, definitions, ip=ip, amplitude=1e-5)
-    assert (line[definitions['IP_F1010']['switch']], line[sum_knob]) == (1., 2e-5)
-    joint = [ip_entry(definitions[g], ip)['knob_name'] for g in ('IP_DY', 'IP_DPY')] + commands(definitions, ip)[:2]
+    assert (line[definitions['ip_f1010']['switch']], line[sum_knob]) == (1., 2e-5)
+    joint = [ip_entry(definitions[g], ip)['knob_name'] for g in ('ip_dy', 'ip_dpy')] + commands(definitions, ip)[:2]
     assert 'on_' + ip + '_joint_corr' not in line.vars
-    switches = [definitions[g]['switch'] for g in ('IP_DY', 'IP_DPY', 'IP_F1001')]
+    switches = [definitions[g]['switch'] for g in ('ip_dy', 'ip_dpy', 'ip_f1001')]
     assert all(line[name] == 0. for name in switches)
     assert coupling_at(twiss(line), ip) == pytest.approx(coupling_at(reference, ip), abs=2e-9)
     assert 'ip_corr' not in line.vars
@@ -203,10 +203,10 @@ def test_joint_dispersion_and_f1001_match_preserves_active_f1010_knob():
         assert measured[q, ip] - reference[q, ip] == pytest.approx(target, abs=1e-8)
     assert measured['f1010', ip] == pytest.approx(reference['f1010', ip], abs=1e-8)
     for q in ('dy', 'dpy'):
-        end = ip_entry(definitions['IP_DY'], ip)['exit']
+        end = ip_entry(definitions['ip_dy'], ip)['exit']
         assert measured[q, end] == pytest.approx(reference[q, end], abs=1e-8)
     for q in ('f1001', 'f1010'):
-        end = ip_entry(definitions['IP_F1001'], ip, 'real')['exit']
+        end = ip_entry(definitions['ip_f1001'], ip, 'real')['exit']
         assert measured[q, end] == pytest.approx(reference[q, end], abs=1e-8)
 
     # Refit one coupling command while the other three joint commands remain in use.
@@ -214,7 +214,7 @@ def test_joint_dispersion_and_f1001_match_preserves_active_f1010_knob():
     operating = twiss(line)
     knobs.match_ip_f1001_real_knob(line, definitions, ip=ip, amplitude=2e-5)
     assert line[joint[2]] == 0.
-    assert line[definitions['IP_F1001']['switch']] == 1.
+    assert line[definitions['ip_f1001']['switch']] == 1.
     line[joint[2]] = -2e-5
     after = twiss(line)
     assert after['f1001.real', ip] - operating['f1001.real', ip] == pytest.approx(-2e-5, abs=1e-8)
